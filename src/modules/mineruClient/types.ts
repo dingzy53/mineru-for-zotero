@@ -74,7 +74,10 @@ export interface V1Health {
   version?: string;
   features?: {
     webhook?: boolean;
+    /** MinerU 4.0.x parse jobs API. */
     output_formats?: string[];
+    /** MinerU 4.1+ tasks API. */
+    task_output_formats?: string[];
     sources?: string[];
   };
 }
@@ -130,6 +133,32 @@ export interface V1ParseJob {
   output_formats?: string[];
   error?: V1ErrorDetail;
   files?: V1JobFile[];
+  [key: string]: unknown;
+}
+
+// MinerU 4.1+ tasks API (`/v1/tasks`). The models are strict
+// (`extra="forbid"`), so requests send only the documented fields.
+
+export interface V1TaskUploadLink {
+  url?: string;
+  headers?: Record<string, string>;
+  expires_at?: number;
+}
+
+export interface V1TaskFile {
+  file_id?: string;
+  file_name?: string;
+  status?: string;
+  upload?: V1TaskUploadLink | null;
+  result_url?: string | null;
+  error?: V1ErrorDetail;
+}
+
+export interface V1Task {
+  task_id?: string;
+  status?: string;
+  files?: V1TaskFile[];
+  error?: V1ErrorDetail;
   [key: string]: unknown;
 }
 

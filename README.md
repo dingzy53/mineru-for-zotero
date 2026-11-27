@@ -31,7 +31,13 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 
 - Zotero 9 or 10.
 - A [MinerU API Key](https://mineru.net/apiManage/token) for online parsing (not needed for a local server without authentication).
-- Optional for local parsing: a running MinerU 4 server, for example `mineru-kit api-server --host 127.0.0.1 --port 8000 --tier standard`.
+- Optional for local parsing: a running MinerU 4 server (4.0.x or 4.1 and later), for example:
+  ```sh
+  uv tool install "mineru>=4,<5"
+  mineru-kit models download --tier standard
+  mineru-kit api-server --host 127.0.0.1 --port 8000 --tier standard
+  ```
+  On macOS 14, MinerU can crash on the GPU (MPS) with `unrecognized selector`. Start the server with `MINERU_DEVICE_MODE=cpu` in front of the command.
 - PDF attachments that are available on this computer.
 
 ## Installation

@@ -35,9 +35,12 @@ import type {
   MinerUClient,
   MinerUClientOptions,
   MinerUOutputFormat,
+  MinerUParseResult,
   MinerUTier,
+  V1ErrorDetail,
   V1Health,
   V1ParseJob,
+  V1Task,
   V1Upload,
   ZipEntries,
 } from "./types";
@@ -60,11 +63,30 @@ export interface V1MinerUClientOptions extends MinerUClientOptions {
   useLocalSource?: boolean;
 }
 
+/** Size and hash of a PDF sent through the 4.1+ tasks API. */
+type PdfDigest = { filePath: string; bytes: number; sha256: string | null };
+
+/** The local API a MinerU server speaks. */
+export type V1Protocol = "tasks" | "jobs";
+
+/**
+ * Pick the protocol from `/v1/health`. MinerU 4.1+ serves `/v1/tasks` and
+ * reports `features.task_output_formats`; 4.0.x serves `/v1/uploads` +
+ * `/v1/parse/jobs` and reports `features.output_formats`. An unreadable health
+ * answer keeps the 4.0 protocol, which is what this client spoke before.
+ */
+export function detectV1Protocol(health: V1Health | null): V1Protocol {
+  return Array.isArray(health?.features?.task_output_formats)
+    ? "tasks"
+    : "jobs";
+}
+
 /**
  * Create a unified MinerU V1 API client for both official remote and local services.
  *
  * Official remote base URL is `https://mineru.net/api`, local service is
- * `http://127.0.0.1:8000`; both share identical endpoints and request structures.
+ * `http://127.0.0.1:8000`. Both the MinerU 4.0 parse jobs API and the 4.1+
+ * tasks API are supported; `/v1/health` decides which one is used.
  */
 export function createV1MinerUClient(
   options: V1MinerUClientOptions,
@@ -90,6 +112,10 @@ export function createV1MinerUClient(
 
   let health: V1Health | null | undefined;
   let cachedFileID: string | null = null;
+  // Tasks API: the size and hash of the PDF, so later chunks of the same PDF
+  // neither reread it nor upload it again (the server reuses bytes it already
+  // has for a known sha256sum).
+  let cachedDigest: PdfDigest | null = null;
 
   const getHealth = async (): Promise<V1Health | null> => {
     if (health !== undefined) {
@@ -288,8 +314,142 @@ export function createV1MinerUClient(
   const downloadText = async (fileID: string, stage: string) =>
     decodeText(await downloadOutputBytes(fileID, stage));
 
+  const protocol = async (): Promise<V1Protocol> =>
+    detectV1Protocol(await getHealth());
+
+  const describePdf = async (filePath: string): Promise<PdfDigest> => {
+    if (cachedDigest?.filePath === filePath) {
+      return cachedDigest;
+    }
+    const bytes = normalizeBinary(await readPdfBytes(readBinary, filePath));
+    const digest: PdfDigest = {
+      filePath,
+      bytes: bytes.byteLength,
+      sha256: await sha256Hex(bytes),
+    };
+    cachedDigest = digest;
+    return digest;
+  };
+
+  const fetchTask = (taskID: string, stage: string) =>
+    requestJson<V1Task>(
+      request,
+      `${baseURL}/v1/tasks/${encodeURIComponent(taskID)}`,
+      stage,
+      { method: "GET", headers: authHeaders(options.apiKey) },
+    );
+
+  /** Best effort: frees a task whose upload failed. */
+  const cancelTask = async (taskID: string) => {
+    try {
+      await requestOk(
+        request,
+        `${baseURL}/v1/tasks/${encodeURIComponent(taskID)}/cancel`,
+        "cancel",
+        { method: "POST", headers: authHeaders(options.apiKey) },
+      );
+    } catch {
+      // The server drops a task that never got its file once the link expires
+    }
+  };
+
+  const submitTask = async (
+    filePath: string,
+    pageRange?: string,
+  ): Promise<{ taskID: string }> => {
+    const pdf = await describePdf(filePath);
+    const file: Record<string, unknown> = {
+      file_name: taskFileName(filePath),
+      bytes: pdf.bytes,
+    };
+    if (pdf.sha256) {
+      file.sha256sum = pdf.sha256;
+    }
+    if (pageRange) {
+      file.page_range = pageRange;
+    }
+    const payload: Record<string, unknown> = {
+      files: [file],
+      output_formats: ["default"],
+    };
+    if (options.tier) {
+      payload.tier = options.tier;
+    }
+    const created = await requestJson<V1Task>(
+      request,
+      `${baseURL}/v1/tasks`,
+      "submit",
+      {
+        method: "POST",
+        headers: jsonHeaders(options.apiKey),
+        body: JSON.stringify(payload),
+      },
+    );
+    const taskID = created.task_id;
+    if (!taskID) {
+      throw new MinerUTaskError("MinerU task response missing task_id");
+    }
+
+    // No upload link: the server already has these bytes and started the file
+    const upload = created.files?.[0]?.upload;
+    if (upload?.url) {
+      try {
+        const bytes = normalizeBinary(await readPdfBytes(readBinary, filePath));
+        const resolvedURL = resolveUploadURL(baseURL, upload.url);
+        const headers = sameOriginUploadHeaders(
+          baseURL,
+          resolvedURL,
+          upload.headers,
+          options.apiKey,
+        );
+        await requestOk(
+          () => uploadBinary(resolvedURL, bytes, headers),
+          resolvedURL,
+          "upload",
+          { method: "PUT" },
+        );
+      } catch (error) {
+        await cancelTask(taskID);
+        throw error;
+      }
+    }
+    return { taskID };
+  };
+
+  const downloadTaskResult = async (
+    taskID: string,
+  ): Promise<MinerUParseResult> => {
+    const task = await fetchTask(taskID, "download");
+    const status = mapTaskStatus(task);
+    if (status.status === "failed") {
+      throw new MinerUTaskFailedError(status.error || "MinerU task failed");
+    }
+    const file =
+      task.files?.find((entry) => entry.status === "completed") ??
+      task.files?.[0];
+    if (!file?.file_id) {
+      throw new MinerUTaskError("MinerU task response missing file_id");
+    }
+    // The "default" output is one zip: markdown.md, middle_json.json, images/
+    const zip = await downloadZip(file.file_id);
+    const rawResult = readRawResultFromZip(zip);
+    const markdown = readMarkdownFromZip(zip);
+    if (rawResult == null || typeof rawResult !== "object") {
+      return { kind: "lite", markdown };
+    }
+    return {
+      kind: "precise",
+      rawResult,
+      markdown,
+      images: readImagesFromZip(zip),
+    };
+  };
+
   return {
     async submitPdf(filePath, submitOptions) {
+      if ((await protocol()) === "tasks") {
+        return submitTask(filePath, submitOptions?.pageRange);
+      }
       const source = await resolveSource(filePath);
       const value = await getHealth();
       const fileEntry: Record<string, unknown> = { source };
@@ -320,11 +480,17 @@ export function createV1MinerUClient(
     },
 
     async pollTask(taskID) {
+      if ((await protocol()) === "tasks") {
+        return mapTaskStatus(await fetchTask(taskID, "poll"));
+      }
       const job = await fetchJob(taskID, "poll");
       return mapJobStatus(job);
     },
 
     async downloadResult(taskID) {
+      if ((await protocol()) === "tasks") {
+        return downloadTaskResult(taskID);
+      }
       const job = await fetchJob(taskID, "download");
       const status = mapJobStatus(job);
       if (status.status === "failed") {
@@ -367,21 +533,44 @@ export function createV1MinerUClient(
 /**
  * Map V1 job status to plugin internal status.
  */
-export function mapJobStatus(job: V1ParseJob): {
+export function mapJobStatus(job: V1ParseJob): V1MappedStatus {
+  return mapStatus(job, () => extractJobError(job));
+}
+
+/**
+ * Map a MinerU 4.1+ task status to plugin internal status. `waiting-file`,
+ * `pending` and `running` all mean the task is still going.
+ */
+export function mapTaskStatus(task: V1Task): V1MappedStatus {
+  return mapStatus(task, () => extractTaskError(task));
+}
+
+type V1MappedStatus = {
   status: "running" | "succeeded" | "failed";
   error?: string;
-} {
-  const status = String(job.status ?? "").toLowerCase();
+};
+
+type V1StatusShape = {
+  status?: string;
+  error?: V1ErrorDetail;
+  files?: { status?: string; error?: V1ErrorDetail }[];
+};
+
+function mapStatus(
+  value: V1StatusShape,
+  describeError: () => string,
+): V1MappedStatus {
+  const status = String(value.status ?? "").toLowerCase();
   if (status === "completed") {
     return { status: "succeeded" };
   }
   if (status === "partial") {
-    return job.files?.some((file) => file.status === "completed")
+    return value.files?.some((file) => file.status === "completed")
       ? { status: "succeeded" }
-      : { status: "failed", error: extractJobError(job) };
+      : { status: "failed", error: describeError() };
   }
   if (status === "failed" || status === "canceled") {
-    return { status: "failed", error: extractJobError(job) };
+    return { status: "failed", error: describeError() };
   }
   return { status: "running" };
 }
@@ -390,13 +579,46 @@ export function mapJobStatus(job: V1ParseJob): {
  * Extract a readable message from job-level or file-level errors.
  */
 export function extractJobError(job: V1ParseJob): string {
-  const fileError = job.files?.find((file) => file.error)?.error;
-  const error = job.error ?? fileError;
-  return describeMinerUFailure(
-    error?.message || `MinerU job ended with status ${job.status ?? "unknown"}`,
-    error?.code,
+  return describeStatusError(
+    job,
+    "job",
     job.job_id ? `job ${job.job_id}` : undefined,
   );
+}
+
+/**
+ * Extract a readable message from a 4.1+ task's file-level or task-level error.
+ */
+export function extractTaskError(task: V1Task): string {
+  return describeStatusError(
+    task,
+    "task",
+    task.task_id ? `task ${task.task_id}` : undefined,
+  );
+}
+
+function describeStatusError(
+  value: V1StatusShape,
+  kind: string,
+  reference: string | undefined,
+): string {
+  const fileError = value.files?.find((file) => file.error)?.error;
+  const error = value.error ?? fileError;
+  return describeMinerUFailure(
+    error?.message ||
+      `MinerU ${kind} ended with status ${value.status ?? "unknown"}`,
+    error?.code,
+    reference,
+  );
+}
+
+/**
+ * The 4.1+ server picks the parser from the file name's extension, so make
+ * sure the name sent for a PDF ends in `.pdf`.
+ */
+export function taskFileName(filePath: string): string {
+  const name = basename(filePath) || "document.pdf";
+  return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
 }
 
 /**

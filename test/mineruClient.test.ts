@@ -12,7 +12,12 @@ import {
   normalizeResponseStatus,
 } from "../src/modules/mineruClient/http";
 import { requestJson } from "../src/modules/mineruClient/api";
-import { extractJobError } from "../src/modules/mineruClient/v1";
+import {
+  detectV1Protocol,
+  extractJobError,
+  mapTaskStatus,
+  taskFileName,
+} from "../src/modules/mineruClient/v1";
 import { createFallbackUpload } from "../src/modules/mineruClient/v4";
 import { readZip } from "../src/modules/mineruClient/zip";
 
@@ -791,6 +796,361 @@ describe("mineruClient (V1)", function () {
       assert.instanceOf(emptyError, MinerURequestError);
       assert.equal((emptyError as MinerURequestError).status, 0);
       assert.match((emptyError as Error).message, /Empty response/);
+    });
+  });
+
+  describe("mineruClient (V1 tasks API, MinerU 4.1+)", function () {
+    // Shapes copied from MinerU 4.2.3 (`mineru/tasks/contracts.py`,
+    // `mineru/parser/api_server.py`).
+    function tasksHealthResponse(): Response {
+      return jsonResponse({
+        status: "ok",
+        version: "4.2.3",
+        features: {
+          task_output_formats: ["default", "docx", "html", "latex"],
+          sources: ["upload", "url"],
+        },
+      });
+    }
+
+    function tasksClient(
+      handler: (call: RecordedCall) => Response | Promise<Response>,
+      calls: RecordedCall[],
+      extra: { readBinary?: (path: string) => Promise<Uint8Array> } = {},
+    ) {
+      return createMinerUClientForSettings({
+        source: "local",
+        apiKey: "local-key",
+        tier: "standard",
+        localApiBaseURL: LOCAL_BASE,
+        readBinary:
+          extra.readBinary ?? (async () => new Uint8Array([37, 80, 68, 70])),
+        fetch: async (url, init) => {
+          const call = recordCall(calls, url, init);
+          if (call.url.endsWith("/v1/health")) {
+            return tasksHealthResponse();
+          }
+          return handler(call);
+        },
+      });
+    }
+
+    it("detects the protocol from /v1/health", function () {
+      assert.equal(
+        detectV1Protocol({
+          features: { task_output_formats: ["default"], sources: ["upload"] },
+        }),
+        "tasks",
+      );
+      assert.equal(
+        detectV1Protocol({
+          features: { output_formats: ["markdown"], sources: ["file_id"] },
+        }),
+        "jobs",
+      );
+      assert.equal(detectV1Protocol(null), "jobs");
+    });
+
+    it("names the file with a .pdf extension", function () {
+      assert.equal(taskFileName("C:/tmp/a.pdf"), "a.pdf");
+      assert.equal(taskFileName("/tmp/Paper.PDF"), "Paper.PDF");
+      assert.equal(taskFileName("/tmp/noext"), "noext.pdf");
+    });
+
+    it("creates a task and uploads the PDF to its upload link", async function () {
+      const calls: RecordedCall[] = [];
+      const client = tasksClient((call) => {
+        if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
+          return jsonResponse(
+            {
+              task_id: "task-1",
+              status: "waiting-file",
+              files: [
+                {
+                  file_id: "file-1",
+                  file_name: "a.pdf",
+                  status: "waiting-file",
+                  upload: {
+                    url: `${LOCAL_BASE}/v1/tasks/task-1/uploads/file-1`,
+                    headers: { "Content-Type": "application/octet-stream" },
+                    expires_at: 1,
+                  },
+                },
+              ],
+            },
+            202,
+          );
+        }
+        if (call.method === "PUT" && call.url.endsWith("/uploads/file-1")) {
+          return jsonResponse({
+            task_id: "task-1",
+            file_id: "file-1",
+            status: "pending",
+          });
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }, calls);
+
+      const result = await client.submitPdf("C:/tmp/a.pdf", {
+        pageRange: "1-200",
+      });
+
+      assert.deepEqual(result, { taskID: "task-1" });
+      assert.isEmpty(
+        calls.filter(
+          (call) =>
+            call.url.includes("/v1/uploads") ||
+            call.url.includes("/parse/jobs"),
+        ),
+      );
+      const create = calls.find((call) => call.url.endsWith("/v1/tasks"));
+      const body = JSON.parse(String(create!.body));
+      assert.deepEqual(Object.keys(body).sort(), [
+        "files",
+        "output_formats",
+        "tier",
+      ]);
+      assert.deepEqual(body.output_formats, ["default"]);
+      assert.equal(body.tier, "standard");
+      assert.lengthOf(body.files, 1);
+      assert.equal(body.files[0].file_name, "a.pdf");
+      assert.equal(body.files[0].bytes, 4);
+      assert.equal(body.files[0].page_range, "1-200");
+      assert.match(body.files[0].sha256sum, /^[a-f0-9]{64}$/);
+      assert.notProperty(body.files[0], "source");
+
+      const put = calls.find((call) => call.method === "PUT");
+      assert.equal(put!.headers["Content-Type"], "application/octet-stream");
+      assert.equal(put!.headers.Authorization, "Bearer local-key");
+    });
+
+    it("skips the upload when the server already has the bytes", async function () {
+      const calls: RecordedCall[] = [];
+      let reads = 0;
+      let created = 0;
+      const client = tasksClient(
+        (call) => {
+          if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
+            created++;
+            return jsonResponse(
+              {
+                task_id: `task-${created}`,
+                status: "pending",
+                files: [{ file_id: `file-${created}`, status: "pending" }],
+              },
+              202,
+            );
+          }
+          throw new Error(`unexpected ${call.method} ${call.url}`);
+        },
+        calls,
+        {
+          readBinary: async () => {
+            reads++;
+            return new Uint8Array([37, 80, 68, 70]);
+          },
+        },
+      );
+
+      await client.submitPdf("C:/tmp/a.pdf", { pageRange: "1-200" });
+      await client.submitPdf("C:/tmp/a.pdf", { pageRange: "201-400" });
+
+      assert.equal(created, 2);
+      assert.isEmpty(calls.filter((call) => call.method === "PUT"));
+      // The hash is computed once for all chunks of one PDF
+      assert.equal(reads, 1);
+    });
+
+    it("cancels the task when its upload fails", async function () {
+      const calls: RecordedCall[] = [];
+      const client = tasksClient((call) => {
+        if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
+          return jsonResponse(
+            {
+              task_id: "task-9",
+              status: "waiting-file",
+              files: [
+                {
+                  file_id: "file-9",
+                  status: "waiting-file",
+                  upload: {
+                    url: "/v1/tasks/task-9/uploads/file-9",
+                    headers: {},
+                  },
+                },
+              ],
+            },
+            202,
+          );
+        }
+        if (call.method === "PUT") {
+          return jsonResponse(
+            {
+              error: {
+                code: "upload_interrupted",
+                message: "Upload interrupted; retry this file on the same task",
+              },
+            },
+            400,
+          );
+        }
+        if (call.url.endsWith("/v1/tasks/task-9/cancel")) {
+          return jsonResponse({ task_id: "task-9", status: "canceled" });
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }, calls);
+
+      let error: unknown;
+      try {
+        await client.submitPdf("C:/tmp/a.pdf");
+      } catch (caught) {
+        error = caught;
+      }
+
+      assert.instanceOf(error, MinerURequestError);
+      assert.equal((error as MinerURequestError).stage, "upload");
+      assert.isDefined(
+        calls.find((call) => call.url.endsWith("/v1/tasks/task-9/cancel")),
+      );
+    });
+
+    it("maps task statuses to plugin statuses", function () {
+      for (const status of ["waiting-file", "pending", "running"]) {
+        assert.deepEqual(mapTaskStatus({ status }), { status: "running" });
+      }
+      assert.deepEqual(mapTaskStatus({ status: "completed" }), {
+        status: "succeeded",
+      });
+      const failed = mapTaskStatus({
+        task_id: "task-3",
+        status: "failed",
+        files: [
+          {
+            status: "failed",
+            error: { code: "parse_failed", message: "PDF is encrypted" },
+          },
+        ],
+      });
+      assert.equal(failed.status, "failed");
+      assert.include(failed.error!, "PDF is encrypted");
+      assert.include(failed.error!, "parse_failed");
+      assert.equal(mapTaskStatus({ status: "canceled" }).status, "failed");
+      assert.include(
+        mapTaskStatus({ task_id: "task-4", status: "failed" }).error!,
+        "task task-4",
+      );
+    });
+
+    it("polls the task and reports a lost task as a 404 request error", async function () {
+      const calls: RecordedCall[] = [];
+      const client = tasksClient((call) => {
+        if (call.url.endsWith("/v1/tasks/task-1")) {
+          return jsonResponse({
+            task_id: "task-1",
+            status: "running",
+            files: [{ file_id: "file-1", status: "running" }],
+          });
+        }
+        if (call.url.endsWith("/v1/tasks/gone")) {
+          return jsonResponse(
+            {
+              error: { code: "task_not_found", message: "Task gone not found" },
+            },
+            404,
+          );
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }, calls);
+
+      assert.deepEqual(await client.pollTask("task-1"), { status: "running" });
+      let error: unknown;
+      try {
+        await client.pollTask("gone");
+      } catch (caught) {
+        error = caught;
+      }
+      assert.instanceOf(error, MinerURequestError);
+      assert.equal((error as MinerURequestError).status, 404);
+      assert.equal((error as MinerURequestError).stage, "poll");
+    });
+
+    it("downloads the default zip output as a precise result", async function () {
+      const middleJson = {
+        schema: "docvortex.middle",
+        schema_version: "2.0",
+        pages: [{ page_idx: 0, blocks: [] }],
+      };
+      const zip = createStoredZipBytes({
+        "markdown.md": "# Title",
+        "middle_json.json": JSON.stringify(middleJson),
+        "structured_content.json": "{}",
+        "images/page_0_image_0.png": new Uint8Array([137, 80, 78, 71]),
+      });
+      const calls: RecordedCall[] = [];
+      const client = tasksClient((call) => {
+        if (call.url.endsWith("/v1/tasks/task-1")) {
+          return jsonResponse({
+            task_id: "task-1",
+            status: "completed",
+            files: [
+              {
+                file_id: "file-1",
+                status: "completed",
+                result_url: `${LOCAL_BASE}/v1/files/file-1/content`,
+              },
+            ],
+          });
+        }
+        if (call.url.endsWith("/v1/files/file-1/content")) {
+          return new Response(zip, { status: 200 });
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }, calls);
+
+      const result = await client.downloadResult("task-1");
+
+      assert.equal(result.kind, "precise");
+      if (result.kind !== "precise") {
+        return;
+      }
+      assert.equal(result.markdown, "# Title");
+      assert.deepEqual(result.rawResult, middleJson);
+      assert.deepEqual(result.images, [
+        {
+          path: "page_0_image_0.png",
+          bytes: new Uint8Array([137, 80, 78, 71]),
+        },
+      ]);
+      const download = calls.find((call) => call.url.includes("/v1/files/"));
+      assert.equal(download!.headers.Authorization, "Bearer local-key");
+    });
+
+    it("throws MinerUTaskFailedError when the task failed", async function () {
+      const client = tasksClient((call) => {
+        if (call.url.endsWith("/v1/tasks/task-1")) {
+          return jsonResponse({
+            task_id: "task-1",
+            status: "failed",
+            files: [
+              {
+                file_id: "file-1",
+                status: "failed",
+                error: { code: "parse_failed", message: "boom" },
+              },
+            ],
+          });
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }, []);
+
+      let error: unknown;
+      try {
+        await client.downloadResult("task-1");
+      } catch (caught) {
+        error = caught;
+      }
+      assert.instanceOf(error, MinerUTaskFailedError);
+      assert.include((error as Error).message, "boom");
     });
   });
 });
