@@ -8,6 +8,11 @@ on:
     branches:
       - main
 
+env:
+  # The Zotero release the tests run in. Keep it within strict_min_version …
+  # strict_max_version in addon/manifest.json.
+  ZOTERO_VERSION: "10.0.8"
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -53,11 +58,20 @@ jobs:
   # launching Zotero, so this job needs neither the `build` job's artifact nor a
   # `needs: [build]` dependency on it.
   test:
-    runs-on: ubuntu-latest
+    # Scaffold's headless setup installs its apt dependencies only on 24.04
+    runs-on: ubuntu-24.04
     env:
       GITHUB_TOKEN: ${{ secrets.GitHub_TOKEN }}
     steps:
       - name: Setup JS
         uses: zotero-plugin-dev/workflows/setup-js@v1.1.0
+      - name: Install Zotero ${{ env.ZOTERO_VERSION }}
+        # Otherwise scaffold downloads the beta channel, so a Zotero beta
+        # regression would turn CI red without a change here
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/zotero.tar.xz" \
+            "https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64&version=$ZOTERO_VERSION"
+          tar -xf "$RUNNER_TEMP/zotero.tar.xz" -C "$RUNNER_TEMP"
+          echo "ZOTERO_PLUGIN_ZOTERO_BIN_PATH=$RUNNER_TEMP/Zotero_linux-x86_64/zotero" >> "$GITHUB_ENV"
       - name: Run Zotero tests
         run: npm run test
