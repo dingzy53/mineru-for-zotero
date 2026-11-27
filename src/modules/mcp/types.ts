@@ -34,5 +34,4 @@ export interface ToolDef {
 
 /** Result of running a tool; a failure carries a message the agent can act on. */
 export type ToolOutcome =
-  | { ok: true; text: string }
-  | { ok: false; message: string };
+  { ok: true; text: string } | { ok: false; message: string };

@@ -3,11 +3,7 @@ import { joinNativePath } from "./mineruClient/path";
 import { removeTaskResumeDirectory } from "./taskResumeDirectory";
 
 export type TaskStatus =
-  | "pending"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "cancelled";
+  "pending" | "running" | "succeeded" | "failed" | "cancelled";
 export type TaskChunkStatus = "pending" | "submitted" | "succeeded";
 
 export interface TaskChunkRecord {

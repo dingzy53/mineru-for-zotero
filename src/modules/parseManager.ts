@@ -1192,7 +1192,6 @@ async function runParseAttachment(
         attachmentRef,
         mode,
       );
-      parseColumnRunning = false;
     }
 
     // Cancellation is a user action, not a failure: keep the resume data, drop

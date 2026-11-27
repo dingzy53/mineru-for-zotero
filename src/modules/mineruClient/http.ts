@@ -205,6 +205,7 @@ export async function zoteroHttpFetch(
     if (status === 0) {
       throw new Error(
         `Cannot reach ${formatOrigin(url)} (connection refused or interrupted)`,
+        { cause: error },
       );
     }
     throw error;

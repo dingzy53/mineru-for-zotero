@@ -9,10 +9,7 @@ export type MinerUTier = "flash" | "basic" | "standard" | "advanced";
 
 /** Supported V1 parse job output formats. */
 export type MinerUOutputFormat =
-  | "markdown"
-  | "middle_json"
-  | "structured_content"
-  | "zip";
+  "markdown" | "middle_json" | "structured_content" | "zip";
 
 export type MinerUPreciseResult = {
   kind: "precise";

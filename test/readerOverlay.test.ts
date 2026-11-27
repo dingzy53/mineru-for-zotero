@@ -2336,6 +2336,7 @@ describe("readerOverlay", function () {
             `flush hover failed: ${
               error instanceof Error ? error.message : String(error)
             }`,
+            { cause: error },
           );
         }
       }
@@ -4138,6 +4139,7 @@ function dispatchWindowEvent(
     } catch (error) {
       throw new Error(
         `dispatch ${type} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
   }

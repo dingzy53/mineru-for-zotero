@@ -69,8 +69,7 @@ describe("startup", function () {
 
 async function waitForPluginInitialization(): Promise<void> {
   const addonInstance = Zotero[config.addonInstance] as
-    | { data?: { initialized?: boolean } }
-    | undefined;
+    { data?: { initialized?: boolean } } | undefined;
 
   for (let attempt = 0; attempt < 50; attempt += 1) {
     if (addonInstance?.data?.initialized) {
