@@ -21,6 +21,7 @@ import {
 } from "../src/modules/mineruClient/v1";
 import { createFallbackUpload } from "../src/modules/mineruClient/v4";
 import { readZip } from "../src/modules/mineruClient/zip";
+import { probeLocalMinerU } from "../src/modules/mineruClient/probe";
 
 const ONLINE_BASE = "https://mineru.net/api";
 const LOCAL_BASE = "http://127.0.0.1:8000";
@@ -1196,6 +1197,65 @@ describe("mineruClient (V1)", function () {
           1,
         );
       }
+    });
+
+    it("probes a local server with read-only requests", async function () {
+      const calls: RecordedCall[] = [];
+      const request = (async (url: string, init?: RequestInit) => {
+        const call = recordCall(calls, url, init);
+        if (call.url.endsWith("/v1/health")) {
+          return tasksHealthResponse();
+        }
+        if (call.url.endsWith("/v1/tiers")) {
+          return jsonResponse({
+            object: "list",
+            data: [{ id: "flash" }, { id: "standard" }],
+          });
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }) as typeof fetch;
+
+      const result = await probeLocalMinerU(`${LOCAL_BASE}/`, "k", request);
+
+      assert.deepEqual(result, {
+        ok: true,
+        version: "4.2.3",
+        protocol: "tasks",
+        tiers: ["flash", "standard"],
+      });
+      assert.isTrue(calls.every((call) => call.method === "GET"));
+      assert.equal(calls[0].url, `${LOCAL_BASE}/v1/health`);
+      assert.equal(calls[0].headers.Authorization, "Bearer k");
+    });
+
+    it("tells unreachable, non-MinerU and failing servers apart", async function () {
+      const probe = (answer: () => Response | Promise<Response>) =>
+        probeLocalMinerU(LOCAL_BASE, "", (async () => answer()) as any);
+
+      const refused = await probe(() => {
+        throw new TypeError("NetworkError when attempting to fetch resource.");
+      });
+      assert.deepInclude(refused, { ok: false, reason: "unreachable" });
+
+      const notFound = await probe(() => new Response("", { status: 404 }));
+      assert.deepInclude(notFound, { ok: false, reason: "unsupported" });
+
+      const noFeatures = await probe(() => jsonResponse({ status: "ok" }));
+      assert.deepInclude(noFeatures, { ok: false, reason: "unsupported" });
+
+      const loading = await probe(() =>
+        jsonResponse(
+          {
+            error: {
+              code: "model_preload_pending",
+              message: "Models are loading",
+            },
+          },
+          503,
+        ),
+      );
+      assert.deepInclude(loading, { ok: false, reason: "error" });
+      assert.include((loading as { message: string }).message, "loading");
     });
 
     it("throws MinerUTaskFailedError when the task failed", async function () {

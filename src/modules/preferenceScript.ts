@@ -1,5 +1,7 @@
 import { config } from "../../package.json";
 import {
+  getApiKey,
+  getLocalApiBaseURL,
   getMarkdownApiEnabled,
   getMcpEnabled,
   getMcpToken,
@@ -28,6 +30,7 @@ import {
   type ParseTier,
 } from "../utils/prefs";
 import { bridgeCommand, bridgePath, httpCommand } from "./mcp/bridge";
+import { probeLocalMinerU, type LocalProbeResult } from "./mineruClient/probe";
 import { generateToken, mcpEndpointURL } from "./mcp/endpoint";
 import { createStorage } from "./storage";
 import { getMinerUStorageRoot } from "./storageLocation";
@@ -51,6 +54,7 @@ export async function registerPrefsScripts(_window: Window) {
 
   registerPreferenceValueSync(document);
   registerMcpSettings(_window);
+  registerLocalApiTest(_window);
 
   setText(
     document,
@@ -198,6 +202,85 @@ export function registerMcpSettings(
   element("regenerate")?.addEventListener("click", () => {
     setMcpToken(generateToken());
     render();
+  });
+}
+
+/** What the local API Test button needs from outside; tests replace it. */
+export interface LocalApiTestDeps {
+  probe(baseURL: string, apiKey: string): Promise<LocalProbeResult>;
+  apiKey(): string;
+}
+
+const defaultLocalApiTestDeps: LocalApiTestDeps = {
+  probe: (baseURL, apiKey) => probeLocalMinerU(baseURL, apiKey),
+  apiKey: getApiKey,
+};
+
+/**
+ * The Test button next to Local API URL: checks the address in the field
+ * (saved or not) with read-only requests and shows the answer below it.
+ */
+export function registerLocalApiTest(
+  _window: Window,
+  deps: LocalApiTestDeps = defaultLocalApiTestDeps,
+): void {
+  const document = _window.document;
+  const prefix = `zotero-prefpane-${config.addonRef}-local-api`;
+  const button = document.getElementById(`${prefix}-test`);
+  const input = document.getElementById(
+    `${prefix}-base-url`,
+  ) as HTMLInputElement | null;
+  const output = `${prefix}-test-result`;
+  if (!button) {
+    return;
+  }
+  // Only the latest click may write its answer
+  let run = 0;
+  button.addEventListener("click", async () => {
+    const current = ++run;
+    const url = input?.value?.trim() || getLocalApiBaseURL();
+    const show = async (id: string, args?: Record<string, string>) => {
+      const text = await formatL10n(_window, id, args);
+      if (current === run) {
+        setText(document, output, text);
+      }
+    };
+    button.setAttribute("disabled", "true");
+    await show("pref-local-api-testing", { url });
+    try {
+      const result = await deps.probe(url, deps.apiKey());
+      if (result.ok) {
+        const version =
+          result.version ??
+          (await formatL10n(_window, "pref-local-api-test-unknown-version"));
+        const api = await formatL10n(
+          _window,
+          `pref-local-api-test-api-${result.protocol}`,
+        );
+        await (result.tiers && result.tiers.length > 0
+          ? show("pref-local-api-test-ok", {
+              url,
+              version,
+              api,
+              tiers: result.tiers.join(", "),
+            })
+          : show("pref-local-api-test-ok-no-tiers", { url, version, api }));
+      } else {
+        await show(`pref-local-api-test-${result.reason}`, {
+          url,
+          message: result.message,
+        });
+      }
+    } catch (error) {
+      await show("pref-local-api-test-error", {
+        url,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      if (current === run) {
+        button.removeAttribute("disabled");
+      }
+    }
   });
 }
 
@@ -443,6 +526,9 @@ const L10N_FALLBACKS: Record<string, string> = {
   "pref-sync-all-progress": "Syncing... ({ $synced }/{ $total })",
   "pref-sync-all-done": "Done ({ $count })",
   "pref-sync-all-error": "Sync failed",
+  "pref-local-api-testing": "Testing { $url }…",
+  "pref-local-api-test-error":
+    "The server at { $url } answered with an error: { $message }",
 };
 
 /**
