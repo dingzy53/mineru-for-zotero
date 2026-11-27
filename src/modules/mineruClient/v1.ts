@@ -9,6 +9,7 @@ import {
 import { zoteroDownloadFileBytes } from "./download";
 import {
   describeMinerUFailure,
+  MinerURequestError,
   MinerUTaskError,
   MinerUTaskFailedError,
   MinerUUnsupportedTierError,
@@ -76,8 +77,8 @@ export type V1Protocol = "tasks" | "jobs";
 /**
  * Pick the protocol from `/v1/health`. MinerU 4.1+ serves `/v1/tasks` and
  * reports `features.task_output_formats`; 4.0.x serves `/v1/uploads` +
- * `/v1/parse/jobs` and reports `features.output_formats`. An unreadable health
- * answer keeps the 4.0 protocol, which is what this client spoke before.
+ * `/v1/parse/jobs` and reports `features.output_formats`. Without a health
+ * answer the client never guesses; see `protocol()` in the client.
  */
 export function detectV1Protocol(health: V1Health | null): V1Protocol {
   return Array.isArray(health?.features?.task_output_formats)
@@ -142,29 +143,33 @@ export function createV1MinerUClient(
   const requestedFormats = options.outputFormats ?? DEFAULT_OUTPUT_FORMATS;
   const useLocalSource = options.useLocalSource !== false;
 
-  let health: V1Health | null | undefined;
+  // Only a successful answer is kept: a server still loading its models
+  // answers 503, and remembering that would pick the wrong protocol for the
+  // lifetime of this client.
+  let health: V1Health | undefined;
   let cachedFileID: string | null = null;
   // Tasks API: the size and hash of the PDF, so later chunks of the same PDF
   // neither reread it nor upload it again (the server reuses bytes it already
   // has for a known sha256sum).
   let cachedDigest: PdfDigest | null = null;
-  let tiers: string[] | null | undefined;
+  let tiers: string[] | null = null;
+
+  const readHealth = async (): Promise<V1Health> => {
+    health ??= await requestJson<V1Health>(
+      request,
+      `${baseURL}/v1/health`,
+      "health",
+      { method: "GET", headers: authHeaders(options.apiKey) },
+    );
+    return health;
+  };
 
   const getHealth = async (): Promise<V1Health | null> => {
-    if (health !== undefined) {
-      return health;
-    }
     try {
-      health = await requestJson<V1Health>(
-        request,
-        `${baseURL}/v1/health`,
-        "health",
-        { method: "GET", headers: authHeaders(options.apiKey) },
-      );
+      return await readHealth();
     } catch {
-      health = null;
+      return null;
     }
-    return health;
   };
 
   const effectiveOutputFormats = (value: V1Health | null) => {
@@ -372,16 +377,32 @@ export function createV1MinerUClient(
     if (!options.tier) {
       return;
     }
-    if (tiers === undefined) {
-      tiers = await fetchV1Tiers(request, baseURL, options.apiKey);
-    }
+    // A list that couldn't be read is asked for again next time
+    tiers ??= await fetchV1Tiers(request, baseURL, options.apiKey);
     if (tiers && tiers.length > 0 && !tiers.includes(options.tier)) {
       throw new MinerUUnsupportedTierError(options.tier, tiers);
     }
   };
 
-  const protocol = async (): Promise<V1Protocol> =>
-    detectV1Protocol(await getHealth());
+  /**
+   * Which API to use. A server without `/v1/health` (any 4xx) keeps the 4.0
+   * jobs API. A server that is loading its models (503) or can't be reached
+   * is reported under the caller's stage instead of guessed: polling then
+   * reconnects with backoff, and a submit fails with the server's answer.
+   */
+  const protocol = async (stage: string): Promise<V1Protocol> => {
+    try {
+      return detectV1Protocol(await readHealth());
+    } catch (error) {
+      if (!(error instanceof MinerURequestError)) {
+        throw error;
+      }
+      if (error.status >= 400 && error.status < 500) {
+        return "jobs";
+      }
+      throw new MinerURequestError(stage, error.status, error.message);
+    }
+  };
 
   const describePdf = async (filePath: string): Promise<PdfDigest> => {
     if (cachedDigest?.filePath === filePath) {
@@ -510,7 +531,7 @@ export function createV1MinerUClient(
   return {
     async submitPdf(filePath, submitOptions) {
       await checkTier();
-      if ((await protocol()) === "tasks") {
+      if ((await protocol("submit")) === "tasks") {
         return submitTask(
           filePath,
           submitOptions?.pageRange,
@@ -550,7 +571,7 @@ export function createV1MinerUClient(
     },
 
     async pollTask(taskID) {
-      if ((await protocol()) === "tasks") {
+      if ((await protocol("poll")) === "tasks") {
         return mapTaskStatus(await fetchTask(taskID, "poll"));
       }
       const job = await fetchJob(taskID, "poll");
@@ -558,7 +579,7 @@ export function createV1MinerUClient(
     },
 
     async downloadResult(taskID) {
-      if ((await protocol()) === "tasks") {
+      if ((await protocol("download")) === "tasks") {
         return downloadTaskResult(taskID);
       }
       const job = await fetchJob(taskID, "download");

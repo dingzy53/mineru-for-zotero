@@ -156,9 +156,11 @@ Strings go in `preferences.ftl`. Tests go in `test/preferenceScript.test.ts`, wi
 
 ## Implementation notes (2026-11-27)
 
-- **Item 1, chunks:** one task per chunk, as before. MinerU 4.1+ reuses bytes it already holds for a `sha256sum` and then returns no upload link (`TaskStore.create` → `find_upload`, checked in the 4.2.3 wheel). So chunks after the first don't upload again, and the client hashes the PDF once.
+- **Item 1, chunks:** one task per chunk, as before. MinerU 4.1+ reuses bytes it already holds for a `sha256sum` and then returns no upload link (`TaskStore.create` → `find_upload`, checked in the 4.2.3 wheel). An uploaded file is registered under its hash (`retain_upload` → `register_source_file`) and kept for the server's retention period. Chunks run one after another, so chunks after the first don't upload again while the server keeps the first one. The client hashes the PDF once.
+- **Item 1, health:** only a successful `/v1/health` answer is cached. A 503 during model loading is reported, not guessed; guessing would pick the 4.0 API and turn a valid 4.2 task into a "lost" 404.
 - **Item 1, expired upload links:** they can't strand a task. `submitPdf()` returns a task ID only after its upload finished; a failed upload cancels the task, so Resume creates a new one. Remote cancel on Stop is not wired up; that was out of scope for the client interface.
 - **Item 3:** the v4 docs (mineru.net/apiManage/docs, /doc/docs) list no zero-quota call that checks a token. Per decision 3, Test covers the local API only, and a note under the token says why.
+- **Item 4, still open:** online uploads show no progress, because the first v4 transport is privileged `fetch`. Only their time limit is new.
 - **Item 4:** limits are `uploadTimeoutMs(bytes)` (at least 30 min, 4 KiB/s) until the first progress event, then 3 min without progress. XHR reports progress; `fetch` and `Zotero.HTTP` can only be aborted.
 - **Item 6:** the new lint config flagged six spots (missing `cause`, unread assignments); they are fixed in the same commit.
 - **Tests:** new tests in `test/mineruClient.test.ts`, `test/upload.test.ts` and `test/preferenceScript.test.ts`.

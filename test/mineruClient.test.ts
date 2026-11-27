@@ -441,6 +441,9 @@ describe("mineruClient (V1)", function () {
       baseURL: ONLINE_BASE,
       fetch: async (url, init) => {
         const value = String(url);
+        if (value.endsWith("/v1/health")) {
+          return healthResponse(["file_id"]);
+        }
         if (value.endsWith("/v1/parse/jobs/job-x")) {
           const status = statuses.shift();
           if (status === "failed" || status === "partial") {
@@ -610,6 +613,9 @@ describe("mineruClient (V1)", function () {
       baseURL: ONLINE_BASE,
       fetch: async (url, init) => {
         const value = String(url);
+        if (value.endsWith("/v1/health")) {
+          return healthResponse(["file_id"]);
+        }
         if (value.endsWith("/v1/parse/jobs/job-4")) {
           return jsonResponse({
             status: "completed",
@@ -657,6 +663,9 @@ describe("mineruClient (V1)", function () {
       baseURL: ONLINE_BASE,
       fetch: async (url) => {
         const value = String(url);
+        if (value.endsWith("/v1/health")) {
+          return healthResponse(["file_id"]);
+        }
         if (value.endsWith("/v1/parse/jobs/job-5")) {
           return jsonResponse({
             status: "completed",
@@ -1127,6 +1136,76 @@ describe("mineruClient (V1)", function () {
       assert.equal(download!.headers.Authorization, "Bearer local-key");
     });
 
+    it("waits for a loading server instead of guessing its API", async function () {
+      const calls: RecordedCall[] = [];
+      let healthAnswers = 0;
+      const client = createMinerUClientForSettings({
+        source: "local",
+        apiKey: "",
+        localApiBaseURL: LOCAL_BASE,
+        readBinary: async () => new Uint8Array([37, 80, 68, 70]),
+        fetch: async (url, init) => {
+          const call = recordCall(calls, url, init);
+          if (call.url.endsWith("/v1/health")) {
+            healthAnswers++;
+            // 4.2.3 answers 503 while its models load
+            return healthAnswers === 1
+              ? jsonResponse(
+                  {
+                    error: {
+                      code: "model_preload_pending",
+                      message: "Models are loading",
+                    },
+                  },
+                  503,
+                )
+              : tasksHealthResponse();
+          }
+          if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
+            return jsonResponse(
+              {
+                task_id: "task-1",
+                status: "pending",
+                files: [{ file_id: "file-1", status: "pending" }],
+              },
+              202,
+            );
+          }
+          if (call.url.endsWith("/v1/tasks/task-1")) {
+            return jsonResponse({ task_id: "task-1", status: "running" });
+          }
+          throw new Error(`unexpected ${call.method} ${call.url}`);
+        },
+      });
+
+      const first = await rejectionOf(client.submitPdf("C:/tmp/a.pdf"));
+      assert.instanceOf(first, MinerURequestError);
+      assert.equal((first as MinerURequestError).stage, "submit");
+      assert.equal((first as MinerURequestError).status, 503);
+      assert.include((first as Error).message, "Models are loading");
+      assert.isEmpty(calls.filter((call) => call.url.includes("/parse/jobs")));
+
+      assert.deepEqual(await client.submitPdf("C:/tmp/a.pdf"), {
+        taskID: "task-1",
+      });
+      assert.deepEqual(await client.pollTask("task-1"), { status: "running" });
+      assert.equal(healthAnswers, 2);
+    });
+
+    it("reports a health failure while polling under the poll stage", async function () {
+      const client = createMinerUClientForSettings({
+        source: "local",
+        apiKey: "",
+        localApiBaseURL: LOCAL_BASE,
+        fetch: async () => jsonResponse({}, 503),
+      });
+      const error = await rejectionOf(client.pollTask("task-1"));
+      assert.instanceOf(error, MinerURequestError);
+      // poll + 5xx is what the parse manager reconnects on
+      assert.equal((error as MinerURequestError).stage, "poll");
+      assert.equal((error as MinerURequestError).status, 503);
+    });
+
     it("fails before upload when the server does not list the tier", async function () {
       const calls: RecordedCall[] = [];
       const client = tasksClient((call) => {
@@ -1190,11 +1269,11 @@ describe("mineruClient (V1)", function () {
         assert.deepEqual(await client.submitPdf("C:/tmp/a.pdf"), {
           taskID: "task-1",
         });
-        // The tier list is read once per client
         await client.submitPdf("C:/tmp/a.pdf");
+        // A list that was read is kept; one that couldn't be read is retried
         assert.lengthOf(
           calls.filter((call) => call.url.endsWith("/v1/tiers")),
-          1,
+          tiersResponse().ok ? 1 : 2,
         );
       }
     });

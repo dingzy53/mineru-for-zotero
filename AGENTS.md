@@ -77,12 +77,12 @@ API limits:
 
 ### V1 Parsing Flow (local)
 
-The local client (`mineruClient/v1.ts`) speaks two protocols. `detectV1Protocol()` picks one from `GET /v1/health`, cached per client instance: `features.task_output_formats` present (MinerU 4.1+) → tasks API; otherwise, including an unreadable health answer → the 4.0.x jobs API.
+The local client (`mineruClient/v1.ts`) speaks two protocols. `detectV1Protocol()` picks one from `GET /v1/health`: `features.task_output_formats` present (MinerU 4.1+) → tasks API; otherwise → the 4.0.x jobs API. Only a successful health answer is cached per client instance. A 4xx (no health endpoint) keeps the jobs API. A 5xx (4.1+ answers 503 while its models load) or no answer is thrown under the caller's stage, never guessed, so polling reconnects with backoff. The `/v1/tiers` list is likewise cached only once it has been read.
 
 **Tasks API (MinerU 4.1+).** The request models are strict (`extra="forbid"`), so send only documented fields.
 
 1. `POST /v1/tasks` with `{ files: [{ file_name, bytes, sha256sum?, page_range? }], tier?, output_formats: ["default"] }` returns `task_id` and, per file, an `upload` link (`url`, `headers`, `expires_at`). `file_name` must end in `.pdf` (`taskFileName()`), because the server picks the parser from the extension.
-2. If the file has an `upload` link, PUT the PDF bytes there with exactly its `headers` (Bearer token only when same-origin). No link means the server already holds bytes with that `sha256sum` and started the file, so later chunks of one PDF don't upload again. The client caches the PDF's size and hash per instance. If the upload fails, the client cancels the task (`POST /v1/tasks/{id}/cancel`, best effort) and rethrows: no task ID is stored, so Resume creates a new task.
+2. If the file has an `upload` link, PUT the PDF bytes there with exactly its `headers` (Bearer token only when same-origin). No link means the server already holds bytes with that `sha256sum` and started the file. Chunks run one after another, so later chunks of one PDF don't upload again while the server still keeps the first upload (its file retention period). The client caches the PDF's size and hash per instance. If the upload fails, the client cancels the task (`POST /v1/tasks/{id}/cancel`, best effort) and rethrows: no task ID is stored, so Resume creates a new task.
 3. `GET /v1/tasks/{task_id}` polls `waiting-file`/`pending`/`running`/`completed`/`partial`/`failed`/`canceled` (`mapTaskStatus()`); errors are in `files[].error` or `error`, `{ code, message, param }`. An unknown or expired task answers 404 `task_not_found`, which the parse manager treats as a lost task.
 4. The `default` output is one zip from `GET /v1/files/{file_id}/content`: `markdown.md`, `middle_json.json`, `structured_content.json`, `images/…`.
 

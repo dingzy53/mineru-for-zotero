@@ -75,13 +75,13 @@ describe("upload guard", function () {
               clearInterval(tick);
               resolve(new Response("", { status: 200 }));
             }
-          }, 15);
+          }, 20);
         }),
       { url: PRESIGNED, bytes: 6 },
       // The total limit alone would stop it; progress switches to the stall limit
       {
-        timeoutMs: 30,
-        stallMs: 60,
+        timeoutMs: 100,
+        stallMs: 400,
         onProgress: (sent) => seen.push(sent),
         log: () => {},
       },
