@@ -1,6 +1,6 @@
 # PLAN: 2026-11-27 Zotero 10 review and backlog triage (mineru-for-zotero)
 
-> Branch: `refactor/zotero10-review` (from `main` at `193388b`, after PR #3) · Date: 2026-11-27 · Status: **scope and decisions approved by the owner (2026-11-27); not implemented yet**. Earlier plans are kept below the separator.
+> Branch: `refactor/zotero10-review` (from `main` at `193388b`, after PR #3) · Date: 2026-11-27 · Status: **items 1–6 implemented, one commit each; the in-Zotero suite and the Mac UAT are still open**. Earlier plans are kept below the separator.
 
 ## Context
 
@@ -24,12 +24,12 @@ I checked the open items from the 2026-11-15 findings against `main` with target
 
 Proposed for this branch (P1):
 
-- [ ] 1. Local API: support MinerU ≥ 4.1 (`/v1/tasks`) (#13)
-- [ ] 2. Local API: offer only the tiers the server lists (#14)
-- [ ] 3. Settings: Test button for the selected API type (#5, owner request)
-- [ ] 4. Upload: timeout, progress and debug logging (#10, #11)
-- [ ] 5. CI: pin the Zotero release the tests run against
-- [ ] 6. Dependencies: scaffold 0.8 → 0.9, `zotero-types` beta → 4.1.3
+- [x] 1. Local API: support MinerU ≥ 4.1 (`/v1/tasks`) (#13)
+- [x] 2. Local API: offer only the tiers the server lists (#14)
+- [x] 3. Settings: Test button for the selected API type (#5, owner request)
+- [x] 4. Upload: timeout, progress and debug logging (#10, #11)
+- [x] 5. CI: pin the Zotero release the tests run against
+- [x] 6. Dependencies: scaffold 0.8 → 0.9, `zotero-types` beta → 4.1.3
 
 Proposed for a follow-up branch (P2 and P3): see the backlog table at the end.
 
@@ -153,6 +153,18 @@ Strings go in `preferences.ftl`. Tests go in `test/preferenceScript.test.ts`, wi
 | 9   | Render Markdown in the Parsed Results preview                                                                                 | `taskManager.html`                               | P3       |
 | 4   | Import results from a Sync-folder export                                                                                      | new                                              | P3       |
 | —   | `copyBoxImageFromStorage`: `images/page_<n>_<type>_<i>.jpg` fallback (open question from the 2026-11-20 plan)                 | `readerOverlay/copy.ts`                          | P3       |
+
+## Implementation notes (2026-11-27)
+
+- **Item 1, chunks:** one task per chunk, as before. MinerU 4.1+ reuses bytes it already holds for a `sha256sum` and then returns no upload link (`TaskStore.create` → `find_upload`, checked in the 4.2.3 wheel). So chunks after the first don't upload again, and the client hashes the PDF once.
+- **Item 1, expired upload links:** they can't strand a task. `submitPdf()` returns a task ID only after its upload finished; a failed upload cancels the task, so Resume creates a new one. Remote cancel on Stop is not wired up; that was out of scope for the client interface.
+- **Item 3:** the v4 docs (mineru.net/apiManage/docs, /doc/docs) list no zero-quota call that checks a token. Per decision 3, Test covers the local API only, and a note under the token says why.
+- **Item 4:** limits are `uploadTimeoutMs(bytes)` (at least 30 min, 4 KiB/s) until the first progress event, then 3 min without progress. XHR reports progress; `fetch` and `Zotero.HTTP` can only be aborted.
+- **Item 6:** the new lint config flagged six spots (missing `cause`, unread assignments); they are fixed in the same commit.
+- **Tests:** new tests in `test/mineruClient.test.ts`, `test/upload.test.ts` and `test/preferenceScript.test.ts`.
+  - The first two pass in plain Node (esbuild + mocha).
+  - So does the new Test-button case.
+  - The in-Zotero suite didn't run here: the sandbox blocks the downloaded Zotero binary.
 
 ## Decisions (owner, 2026-11-27)
 
