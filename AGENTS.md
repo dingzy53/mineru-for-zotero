@@ -116,6 +116,8 @@ HTTP error bodies are summarized as `status <n>; <code>: <message>` by `extractJ
 
 The V1 client sends exactly the `upload_method`, `upload_url`, and `upload_headers` returned by `POST /v1/uploads`, attaching the MinerU Bearer token only when the upload URL is same-origin with the API base — never to an external presigned host. The V4 client uploads to the pre-signed OSS URL with no headers.
 
+Every PDF upload (V1 tasks and jobs, V4) goes through `runUpload()` in `mineruClient/upload.ts`. Its limit is `uploadTimeoutMs(bytes)` until the transport reports progress, then `UPLOAD_STALL_MS` without progress. It aborts the transport through `UploadControl.signal`, passes `onProgress` on to `submitPdf({ onUploadProgress })`, and logs start, end and failure with `Zotero.debug`. Logs name only the origin and path: a pre-signed query string is a credential. A timeout is `MinerUUploadTimeoutError` (stage `upload`, status 408). It is never retried automatically, and `requestOk()` passes it through unchanged. XHR reports progress; `fetch` and `Zotero.HTTP` only abort.
+
 ### Result Download & ZIP Handling
 
 - V1: download `markdown`/`middle_json`/`zip` through `GET /v1/files/{file_id}/content` (may answer with a 302 to CDN).

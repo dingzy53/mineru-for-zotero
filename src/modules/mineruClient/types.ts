@@ -1,4 +1,5 @@
 import type { MinerUImageFile } from "../domain";
+import type { UploadControl, UploadLog, UploadProgress } from "./upload";
 
 export type MinerUParseSource = "online" | "local";
 export type MinerUParseMode = "precise" | "lite";
@@ -27,10 +28,16 @@ export type MinerULiteResult = {
 
 export type MinerUParseResult = MinerUPreciseResult | MinerULiteResult;
 
+export interface MinerUSubmitOptions {
+  pageRange?: string;
+  /** Bytes sent so far, from transports that report upload progress. */
+  onUploadProgress?: UploadProgress;
+}
+
 export interface MinerUClient {
   submitPdf(
     filePath: string,
-    options?: { pageRange?: string },
+    options?: MinerUSubmitOptions,
   ): Promise<{ taskID: string }>;
   pollTask(taskID: string): Promise<{
     status: "running" | "succeeded" | "failed";
@@ -48,7 +55,12 @@ export interface MinerUClientOptions {
     url: string,
     body: Uint8Array,
     headers?: Record<string, string>,
+    control?: UploadControl,
   ) => Promise<Response>;
+  /** Upload time limits; tests use small values. */
+  uploadLimits?: { timeoutMs?: number; stallMs?: number };
+  /** Diagnostic logger for uploads; defaults to `Zotero.debug`. */
+  log?: UploadLog;
   downloadBinary?: (
     url: string,
     headers?: Record<string, string>,

@@ -14,6 +14,7 @@ import {
   type MinerUClient,
 } from "./mineruClient";
 import { joinNativePath, toNativePath } from "./mineruClient/path";
+import { MinerUUploadTimeoutError } from "./mineruClient/upload";
 import {
   clearAttachmentParseRunning,
   markAttachmentParseReady,
@@ -894,11 +895,15 @@ async function runParseAttachment(
 
       const submit = async (): Promise<void> => {
         throwIfCancelled(attachmentTaskID);
+        const onUploadProgress = createUploadProgressReporter((detail) =>
+          updateTaskDetail(String(attachment.id), detail),
+        );
         const submitResult = split
           ? await client.submitPdf(filePath, {
               pageRange: `${startPage}-${endPage}`,
+              onUploadProgress,
             })
-          : await client.submitPdf(filePath);
+          : await client.submitPdf(filePath, { onUploadProgress });
         chunk.taskID = submitResult.taskID;
         chunk.status = "submitted";
         taskIDs[i] = chunk.taskID;
@@ -1620,6 +1625,41 @@ export async function isFileReadable(filePath: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Turn upload progress into the task detail ("Uploading… 42% (1.2 of 2.8
+ * MB)"). Every update is saved to the task store, so report only whole-percent
+ * changes, at most once a second, plus the final 100%.
+ */
+export function createUploadProgressReporter(
+  report: (detail: string) => unknown,
+  now: () => number = Date.now,
+): (sent: number, total: number) => void {
+  let lastPercent = -1;
+  let lastAt = -Infinity;
+  return (sent, total) => {
+    if (!(total > 0)) {
+      return;
+    }
+    const percent = Math.min(100, Math.floor((sent / total) * 100));
+    const at = now();
+    if (percent === lastPercent || (percent < 100 && at - lastAt < 1000)) {
+      return;
+    }
+    lastPercent = percent;
+    lastAt = at;
+    const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+    void Promise.resolve(
+      report(
+        getSafeMessageText("parse-task-upload-progress", {
+          percent: String(percent),
+          sent: mb(sent),
+          total: mb(total),
+        }),
+      ),
+    ).catch(() => {});
+  };
+}
+
 function getParseFailureMessage(
   error: unknown,
   phase: ParsePhase,
@@ -1630,6 +1670,9 @@ function getParseFailureMessage(
   const message = error instanceof Error ? error.message : String(error);
   // The local (V1) client names its request stages like the online one
   // ("submit", "poll", ...), so local failures are recognized by the source.
+  if (error instanceof MinerUUploadTimeoutError) {
+    return { id: "parse-error-upload", args: { message } };
+  }
   if (error instanceof MinerUUnsupportedTierError) {
     return {
       id: "parse-error-unsupported-tier",

@@ -66,6 +66,10 @@ export async function requestOk(
   try {
     response = await request(url, init);
   } catch (error) {
+    // Already a request error (an upload timeout, say): keep its status
+    if (error instanceof MinerURequestError) {
+      throw error;
+    }
     throw new MinerURequestError(stage, 0, errorMessage(error));
   }
   if (!response.ok) {

@@ -47,6 +47,7 @@ import type {
   V1Upload,
   ZipEntries,
 } from "./types";
+import { runUpload, type UploadProgress } from "./upload";
 import { decodeText, readZipWithFileFallback } from "./zip";
 
 const DEFAULT_BASE_URL = "https://mineru.net/api";
@@ -179,7 +180,29 @@ export function createV1MinerUClient(
       : (["markdown"] as MinerUOutputFormat[]);
   };
 
-  const ensureUploaded = async (filePath: string): Promise<string> => {
+  /** PUT the PDF under the upload time limit, with progress and logging. */
+  const putPdf = (
+    url: string,
+    bytes: Uint8Array,
+    headers: Record<string, string>,
+    onProgress?: UploadProgress,
+  ) =>
+    requestOk(
+      () =>
+        runUpload(
+          (control) => uploadBinary(url, bytes, headers, control),
+          { url, bytes: bytes.byteLength },
+          { onProgress, log: options.log, ...options.uploadLimits },
+        ),
+      url,
+      "upload",
+      { method: "PUT" },
+    );
+
+  const ensureUploaded = async (
+    filePath: string,
+    onProgress?: UploadProgress,
+  ): Promise<string> => {
     if (cachedFileID) {
       return cachedFileID;
     }
@@ -219,12 +242,7 @@ export function createV1MinerUClient(
       response.upload_headers,
       options.apiKey,
     );
-    await requestOk(
-      () => uploadBinary(resolvedURL, bytes, headers),
-      resolvedURL,
-      "upload",
-      { method: "PUT" },
-    );
+    await putPdf(resolvedURL, bytes, headers, onProgress);
 
     const completed = await requestJson<V1Upload>(
       request,
@@ -246,13 +264,16 @@ export function createV1MinerUClient(
     return fileID;
   };
 
-  const resolveSource = async (filePath: string) => {
+  const resolveSource = async (
+    filePath: string,
+    onProgress?: UploadProgress,
+  ) => {
     const value = await getHealth();
     const sources = value?.features?.sources;
     if (useLocalSource && Array.isArray(sources) && sources.includes("local")) {
       return { type: "local", path: filePath };
     }
-    const fileID = await ensureUploaded(filePath);
+    const fileID = await ensureUploaded(filePath, onProgress);
     return { type: "file_id", file_id: fileID };
   };
 
@@ -401,6 +422,7 @@ export function createV1MinerUClient(
   const submitTask = async (
     filePath: string,
     pageRange?: string,
+    onProgress?: UploadProgress,
   ): Promise<{ taskID: string }> => {
     const pdf = await describePdf(filePath);
     const file: Record<string, unknown> = {
@@ -447,12 +469,7 @@ export function createV1MinerUClient(
           upload.headers,
           options.apiKey,
         );
-        await requestOk(
-          () => uploadBinary(resolvedURL, bytes, headers),
-          resolvedURL,
-          "upload",
-          { method: "PUT" },
-        );
+        await putPdf(resolvedURL, bytes, headers, onProgress);
       } catch (error) {
         await cancelTask(taskID);
         throw error;
@@ -494,9 +511,16 @@ export function createV1MinerUClient(
     async submitPdf(filePath, submitOptions) {
       await checkTier();
       if ((await protocol()) === "tasks") {
-        return submitTask(filePath, submitOptions?.pageRange);
+        return submitTask(
+          filePath,
+          submitOptions?.pageRange,
+          submitOptions?.onUploadProgress,
+        );
       }
-      const source = await resolveSource(filePath);
+      const source = await resolveSource(
+        filePath,
+        submitOptions?.onUploadProgress,
+      );
       const value = await getHealth();
       const fileEntry: Record<string, unknown> = { source };
       if (submitOptions?.pageRange) {
