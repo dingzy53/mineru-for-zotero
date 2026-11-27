@@ -1,3 +1,183 @@
+# PLAN: 2026-11-27 Zotero 10 review and backlog triage (mineru-for-zotero)
+
+> Branch: `refactor/zotero10-review` (from `main` at `193388b`, after PR #3) · Date: 2026-11-27 · Status: **scope and decisions approved by the owner (2026-11-27); not implemented yet**. Earlier plans are kept below the separator.
+
+## Context
+
+Baseline on Fedora (2026-11-27), all passing:
+
+- `npm ci`, `npm run lint:check`, `npm run build`;
+- `npm run test:bridge`: 11/11.
+
+The in-Zotero suite did not run here. The agent's sandbox blocked launching the downloaded Zotero 10.0.8 binary, so the owner runs it (see Verification).
+
+GitHub: issues are disabled and there are no open PRs. The `AGENTS.md` invariants still hold:
+
+- `ParseManagerDependencies` DI;
+- the v4 (online) / v1 (local) split;
+- the window-realm `pdf.mjs` load;
+- `apiEnabled` off by default.
+
+I checked the open items from the 2026-11-15 findings against `main` with targeted greps and reads. **All of them are still open**, except #12, which is partly done: `wait: false` exists, but the default still waits. One correction to those notes: #14 says the plugin "already calls `GET /v1/tiers`", but no code does.
+
+## Status
+
+Proposed for this branch (P1):
+
+- [ ] 1. Local API: support MinerU ≥ 4.1 (`/v1/tasks`) (#13)
+- [ ] 2. Local API: offer only the tiers the server lists (#14)
+- [ ] 3. Settings: Test button for the selected API type (#5, owner request)
+- [ ] 4. Upload: timeout, progress and debug logging (#10, #11)
+- [ ] 5. CI: pin the Zotero release the tests run against
+- [ ] 6. Dependencies: scaffold 0.8 → 0.9, `zotero-types` beta → 4.1.3
+
+Proposed for a follow-up branch (P2 and P3): see the backlog table at the end.
+
+---
+
+## 1. Local API: support MinerU ≥ 4.1 (`/v1/tasks`) (#13)
+
+**Problem:** the README's local setup (`mineru-kit api-server …`) installs the current MinerU, which was 4.2.3 on PyPI on 2026-11-27. The local client `mineruClient/v1.ts` calls `POST /v1/uploads`, `/v1/uploads/{id}/complete` and `/v1/parse/jobs` (lines 132, 173, 204, 308). Only MinerU 4.0.x has those routes, so every local parse on 4.1+ fails with 404.
+
+**The 4.2.3 API**, read from the wheel (`mineru/tasks/http.py`, `contracts.py`, `task_types.py`, `parser/api_server.py`):
+
+| Step   | Request                                                                                                                                                                                                                                               | Notes                                                                                                                            |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Health | `GET /v1/health` → `{ version, features: { task_output_formats, sources: ["upload","url"] }, runtime }`                                                                                                                                               | 4.0 has `features.output_formats` and a `local` source instead.                                                                  |
+| Tiers  | `GET /v1/tiers` → `{ data: [TierInfo…] }`                                                                                                                                                                                                             |                                                                                                                                  |
+| Create | `POST /v1/tasks`, JSON only: `{ files: [{ file_name, bytes, sha256sum?, page_range? }], tier?, ocr_mode?, page_range?, output_formats: ["default"] }` → 202 `{ task_id, status, files: [{ file_id, status, upload: { url, headers, expires_at } }] }` | `extra="forbid"`: unknown fields are rejected.                                                                                   |
+| Upload | `PUT upload.url` with `upload.headers` (`Content-Type: application/octet-stream`)                                                                                                                                                                     | One link per file. The file starts once it arrives.                                                                              |
+| Poll   | `GET /v1/tasks/{task_id}` → `status` ∈ `waiting-file`/`pending`/`running`/`completed`/`partial`/`failed`/`canceled`, plus `files[].result_url` and `files[].error {code,message,param}`                                                               |                                                                                                                                  |
+| Result | `GET /v1/files/{file_id}/content`                                                                                                                                                                                                                     | A zip with `markdown.md`, `middle_json.json`, `structured_content.json`, `images/…`. The zip reader already handles these names. |
+| Cancel | `POST /v1/tasks/{task_id}/cancel`                                                                                                                                                                                                                     | Wire it to Stop in the Task Manager.                                                                                             |
+
+**Fix:**
+
+- In `v1.ts`, pick the protocol from `/v1/health`. Checked in the wheels:
+  - 4.1.0 and 4.2.3 have `features.task_output_formats` and serve `/v1/tasks`;
+  - 4.0.12 has `features.output_formats` and serves `/v1/uploads` and `/v1/parse/jobs`.
+  - So: `task_output_formats` present → tasks API; otherwise → the 4.0 jobs API, unchanged.
+  - Keep the detection in one function that takes the health JSON, so it can be tested on its own.
+- Create sends `bytes` (required when there is no `url`) and `sha256sum`; the client already computes `sha256Hex`. The contract forbids unknown fields, so don't send 4.0's `source`.
+- **Chunked PDFs:** each file entry in a task gets its own upload link, and 4.1+ has no `local` source. One task per chunk would therefore upload the whole PDF once per chunk. 4.0 uploads once and reuses `cachedFileID`. Proposed: put all chunks of one PDF in one task, as N file entries with their own `page_range`. That is still N uploads of the same bytes, because 4.1+ has no shared file id. Confirm whether the server deduplicates by `sha256sum` before choosing.
+- **Resume after the link expires:** a task left in `waiting-file` keeps its upload link only until `expires_at` (`TASK_UPLOAD_TTL` = 3600 s). Resume after that must create a new task instead of reconnecting. This is a new case for the "create and upload never retry" invariant. Allow it only on an explicit Resume, never in an automatic retry loop. Local parsing has no quota, but it does repeat the work.
+- Reuse what exists:
+  - `requestJson`, `extractJsonError` and `describeMinerUFailure`, so errors keep the code MinerU returned;
+  - the same-origin Bearer rule for upload URLs;
+  - page-range chunking (`files[].page_range`);
+  - the resume and reconnect rules: retry only idempotent GETs; never retry create or upload.
+- Map the task statuses onto the existing `pollTask` result. `partial` counts as failed for a single-file task.
+
+**Tests:** extend `test/mineruClient.test.ts` with stub responses copied from the 4.2.3 contracts:
+
+- happy path;
+- page-range chunk;
+- per-file error;
+- `canceled`;
+- the 4.0 detection fallback.
+
+**Docs:** update the "V1 Parsing Flow (local)" section of `AGENTS.md` with both protocols. In the README local setup: Say that 4.0.x and 4.1+ both work. Mention `MINERU_DEVICE_MODE=cpu` for the macOS 14 MPS crash (#20). Drop the pinned 4.0.12 workaround (#20f).
+
+## 2. Local API: offer only the tiers the server lists (#14)
+
+**Problem:** `preferenceScript.ts:223` always offers `flash, basic, standard, advanced`. MinerU 4.0.x rejects `advanced`.
+
+**Fix:**
+
+- Read `GET /v1/tiers` once per client.
+- If the configured tier isn't listed, fail before upload with a clear message that names the tiers the server offers. Don't silently downgrade, because the user chose the tier.
+- Settings: the Test button (item 3) shows the server's tiers.
+
+## 3. Settings: Test button for the selected API type (#5)
+
+Owner request, 2026-11-15. Put it next to the token and the local URL, and show the result inline, like zotero-S2.
+
+- **Local:** `GET <url>/v1/health`, then `/v1/tiers`. Report one of:
+  - "reachable, MinerU <version>, tiers …";
+  - "connection refused at <url>";
+  - "unsupported server".
+- **Online:** an authenticated v4 request that spends no quota. Report "OK", "invalid token" (gateway `A0202` / 401) or the HTTP error.
+  - **Before coding:** check the v4 docs for a read-only endpoint. A `GET /v4/extract-results/batch/<nonexistent id>` that answers "not found" with a valid token and 401 without one would do.
+  - If no such request exists, test the local API only and say so in settings.
+
+Strings go in `preferences.ftl`. Tests go in `test/preferenceScript.test.ts`, with a stub client.
+
+## 4. Upload: timeout, progress and debug logging (#10, #11)
+
+**Problem:** `xhrUploadBinary` (`mineruClient/http.ts:85`) has no `timeout`, `ontimeout` or `upload.onprogress`. A stalled upload hangs forever, and the "Online API timeout" covers polling only. The v4 upload tries `fetch` first (`v4.ts:94-111`), which has no progress either.
+
+**Fix:**
+
+- Give every upload path an upload timeout, scaled to the file size with a floor. Use `AbortController` for `fetch` and `xhr.timeout` for XHR. On timeout, raise a clear "upload timed out" error, so Resume can retry the upload.
+- Report XHR `upload.onprogress` to the task detail as "Uploading… N%".
+- Log upload start, end, size, status and duration with `Zotero.debug`. Never log the pre-signed URL's query string.
+- Settings text: say what each timeout covers.
+
+---
+
+## 5. CI: pin the Zotero release the tests run against
+
+**Problem:** the `test` job runs `npm run test` with no `ZOTERO_PLUGIN_ZOTERO_BIN_PATH`, so scaffold downloads Zotero's **beta** channel (zotero-S2 `AGENTS.md`, "toolchain gotchas"). A beta regression would turn this repo's CI red with no change here.
+
+**Fix:** install a pinned release tarball the way zotero-S2's `ci.yml` does. Use `ZOTERO_VERSION` set to the latest 10.0.x and set `ZOTERO_PLUGIN_ZOTERO_BIN_PATH`. Keep the `pretest` scripts.
+
+## 6. Dependencies
+
+`npm outdated`:
+
+- `zotero-plugin-scaffold` 0.8.2 (0.9.4 available);
+- `zotero-types` 4.1.0-beta.4 (4.1.3 available);
+- `prettier` 3.7.4 → 3.10.1;
+- `@zotero-plugin/eslint-config` 0.6.7 → 0.6.10.
+
+**Fix:** move to the versions zotero-S2 uses: `^0.9.x` scaffold, `^4.1.3` types.
+
+- Rebuild, so the generated `typings/*.d.ts` files may change.
+- Fix any new type errors with `@ts-expect-error` only where `zotero-types` is wrong.
+- Check that scaffold 0.9 still honors the test port 23124 and `fix-test-profile.mjs`.
+- Separate commit, so it can be reverted alone.
+
+---
+
+## Backlog for a follow-up branch (all still open on `main`)
+
+| #   | Item                                                                                                                          | Where                                            | Priority |
+| --- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------- |
+| 12  | `mineru_parse_pdf` holds the call ~46 s by default (`wait: false` exists); default to answering once queued, with the task id | `mcp/tools.ts`                                   | P2       |
+| 6   | Parse menu on regular items, multi-select and collections, skipping parsed PDFs                                               | `itemMenu.ts` (`isPDFAttachment` gate, line 128) | P2       |
+| 18  | Item-tree column: roll the best PDF state up to the parent row                                                                | `itemTreeColumn.ts`                              | P2       |
+| 19  | Result actions in menus: open Markdown, show in Parsed Results, re-parse                                                      | `itemMenu.ts`                                    | P2       |
+| 7   | Search normalization: digits and formula spacing, thousands separators, ligature-dropped variants                             | `markdownQuery/`                                 | P3       |
+| 8   | Unwrap `<sup>fi</sup>`-style ligature artifacts                                                                               | `markdownParser.ts` or on write                  | P3       |
+| 20e | De-duplicate doubled heading text in the outline                                                                              | `markdownParser.ts`                              | P3       |
+| 9   | Render Markdown in the Parsed Results preview                                                                                 | `taskManager.html`                               | P3       |
+| 4   | Import results from a Sync-folder export                                                                                      | new                                              | P3       |
+| —   | `copyBoxImageFromStorage`: `images/page_<n>_<type>_<i>.jpg` fallback (open question from the 2026-11-20 plan)                 | `readerOverlay/copy.ts`                          | P3       |
+
+## Decisions (owner, 2026-11-27)
+
+1. **Scope:** P1 items 1–6 on this branch; the backlog goes on a later one.
+2. **Item 2:** an unlisted tier fails before upload with a clear message. No silent fallback.
+3. **Item 3:** if v4 has no quota-free authenticated request, the Test button covers the local API only, and settings says why.
+
+## Verification
+
+- After each commit: `npm run lint:check && npm run build && npm run test:bridge`.
+- In-Zotero suite (owner, here on the official tarball or on the Mac):
+  `ZOTERO_PLUGIN_ZOTERO_BIN_PATH=<tarball>/zotero npm test -- --no-watch --exit-on-finish`.
+  `pretest` only writes `.scaffold/test/profile/user.js` (port 23124) and seeds `.scaffold/cache/chai.js` inside the repo.
+- Mac UAT (handover Prompt 2):
+  - a local parse on MinerU 4.2.x and on 4.0.x;
+  - Test button for both API types;
+  - a stalled-upload timeout, by throttling or cutting the network mid-upload.
+- The real profile keeps port 23119.
+
+## Commits
+
+One per item, in order. Run `npx prettier --write PLAN.md` before the plan commit.
+
+---
+
 # PLAN: 2026-11-20 test report fixes (legacy base64 images, attachment-key parent title, reader Esc)
 
 > Branch: `fix/legacy-base64-images` (from `main` at `8f927e2`, tag `v0.12.0`) · Date: 2026-11-20 · Status: Steps 1–4 implemented on this branch, one commit each. Still open: the in-Zotero checks under Verification (the unit tests run only inside Zotero via `npm test`) and the open question below.
