@@ -57,7 +57,7 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 2. Get your API Key from [MinerU API Token Management](https://mineru.net/apiManage/token) and enter it.
 3. Choose the `API Type`:
    - `Online API` uses the official MinerU cloud and always parses at the `standard` tier.
-   - `Local API` points at a self-hosted MinerU 4 server (default `http://127.0.0.1:8000`); enter its address and pick a `Parse Tier` (`flash`, `basic`, `standard`, or `advanced`).
+   - `Local API` points at a self-hosted MinerU 4 server (default `http://127.0.0.1:8000`); enter its address and pick a `Parse Tier` (`flash`, `basic`, `standard`, or `advanced`). If the server doesn't offer that tier, the parse stops before uploading and names the tiers it does offer.
 4. Optional: enable `Save parsed result images` if you want images from MinerU results to be saved locally.
 
 The API Key is stored only in local Zotero preferences.

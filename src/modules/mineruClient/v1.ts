@@ -11,6 +11,7 @@ import {
   describeMinerUFailure,
   MinerUTaskError,
   MinerUTaskFailedError,
+  MinerUUnsupportedTierError,
 } from "./errors";
 import { readFileBytes, readPdfBytes } from "./file";
 import {
@@ -37,10 +38,12 @@ import type {
   MinerUOutputFormat,
   MinerUParseResult,
   MinerUTier,
+  FetchLike,
   V1ErrorDetail,
   V1Health,
   V1ParseJob,
   V1Task,
+  V1TierList,
   V1Upload,
   ZipEntries,
 } from "./types";
@@ -82,6 +85,34 @@ export function detectV1Protocol(health: V1Health | null): V1Protocol {
 }
 
 /**
+ * Read the tiers a server offers from `GET /v1/tiers` (the same shape in
+ * MinerU 4.0.x and 4.1+). Returns null when the list can't be read, so callers
+ * leave the check to the server instead of blocking a parse.
+ */
+export async function fetchV1Tiers(
+  request: FetchLike,
+  baseURL: string,
+  apiKey: string,
+): Promise<string[] | null> {
+  try {
+    const value = await requestJson<V1TierList>(
+      request,
+      `${normalizeBaseURL(baseURL)}/v1/tiers`,
+      "tiers",
+      { method: "GET", headers: authHeaders(apiKey) },
+    );
+    if (!Array.isArray(value.data)) {
+      return null;
+    }
+    return value.data
+      .map((tier) => tier?.id)
+      .filter((id): id is string => typeof id === "string" && id !== "");
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Create a unified MinerU V1 API client for both official remote and local services.
  *
  * Official remote base URL is `https://mineru.net/api`, local service is
@@ -116,6 +147,7 @@ export function createV1MinerUClient(
   // neither reread it nor upload it again (the server reuses bytes it already
   // has for a known sha256sum).
   let cachedDigest: PdfDigest | null = null;
+  let tiers: string[] | null | undefined;
 
   const getHealth = async (): Promise<V1Health | null> => {
     if (health !== undefined) {
@@ -314,6 +346,19 @@ export function createV1MinerUClient(
   const downloadText = async (fileID: string, stage: string) =>
     decodeText(await downloadOutputBytes(fileID, stage));
 
+  /** Fails before any upload when the server doesn't list the chosen tier. */
+  const checkTier = async (): Promise<void> => {
+    if (!options.tier) {
+      return;
+    }
+    if (tiers === undefined) {
+      tiers = await fetchV1Tiers(request, baseURL, options.apiKey);
+    }
+    if (tiers && tiers.length > 0 && !tiers.includes(options.tier)) {
+      throw new MinerUUnsupportedTierError(options.tier, tiers);
+    }
+  };
+
   const protocol = async (): Promise<V1Protocol> =>
     detectV1Protocol(await getHealth());
 
@@ -447,6 +492,7 @@ export function createV1MinerUClient(
 
   return {
     async submitPdf(filePath, submitOptions) {
+      await checkTier();
       if ((await protocol()) === "tasks") {
         return submitTask(filePath, submitOptions?.pageRange);
       }

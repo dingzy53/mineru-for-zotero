@@ -10,6 +10,7 @@ import {
   MinerURequestError,
   MinerUTaskError,
   MinerUTaskFailedError,
+  MinerUUnsupportedTierError,
   type MinerUClient,
 } from "./mineruClient";
 import { joinNativePath, toNativePath } from "./mineruClient/path";
@@ -1629,6 +1630,12 @@ function getParseFailureMessage(
   const message = error instanceof Error ? error.message : String(error);
   // The local (V1) client names its request stages like the online one
   // ("submit", "poll", ...), so local failures are recognized by the source.
+  if (error instanceof MinerUUnsupportedTierError) {
+    return {
+      id: "parse-error-unsupported-tier",
+      args: { tier: error.tier, tiers: error.offered.join(", ") },
+    };
+  }
   if (source === "local" && error instanceof MinerURequestError) {
     if (isTaskNotFoundError(error, source)) {
       return { id: "parse-error-local-task-lost", args: { message } };

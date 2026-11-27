@@ -162,6 +162,11 @@ export interface V1Task {
   [key: string]: unknown;
 }
 
+export interface V1TierList {
+  object?: string;
+  data?: { id?: string; description?: string; current_model?: string | null }[];
+}
+
 export interface V1ErrorEnvelope {
   error?: V1ErrorDetail;
 }

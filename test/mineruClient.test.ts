@@ -6,6 +6,7 @@ import {
   MinerURequestError,
   MinerUTaskError,
   MinerUTaskFailedError,
+  MinerUUnsupportedTierError,
 } from "../src/modules/mineruClient";
 import {
   fallbackDownloadBinary,
@@ -1123,6 +1124,78 @@ describe("mineruClient (V1)", function () {
       ]);
       const download = calls.find((call) => call.url.includes("/v1/files/"));
       assert.equal(download!.headers.Authorization, "Bearer local-key");
+    });
+
+    it("fails before upload when the server does not list the tier", async function () {
+      const calls: RecordedCall[] = [];
+      const client = tasksClient((call) => {
+        if (call.url.endsWith("/v1/tiers")) {
+          return jsonResponse({
+            object: "list",
+            data: [
+              { id: "flash", description: "Flash" },
+              { id: "basic", description: "Basic" },
+            ],
+          });
+        }
+        throw new Error(`unexpected ${call.method} ${call.url}`);
+      }, calls);
+
+      let error: unknown;
+      try {
+        await client.submitPdf("C:/tmp/a.pdf");
+      } catch (caught) {
+        error = caught;
+      }
+
+      assert.instanceOf(error, MinerUUnsupportedTierError);
+      assert.equal((error as MinerUUnsupportedTierError).tier, "standard");
+      assert.deepEqual((error as MinerUUnsupportedTierError).offered, [
+        "flash",
+        "basic",
+      ]);
+      assert.isEmpty(
+        calls.filter((call) => call.method === "POST" || call.method === "PUT"),
+      );
+    });
+
+    it("submits when the tier is listed, and when the list can't be read", async function () {
+      for (const tiersResponse of [
+        () =>
+          jsonResponse({
+            object: "list",
+            data: [{ id: "standard", description: "Standard" }],
+          }),
+        () => new Response("", { status: 404 }),
+      ]) {
+        const calls: RecordedCall[] = [];
+        const client = tasksClient((call) => {
+          if (call.url.endsWith("/v1/tiers")) {
+            return tiersResponse();
+          }
+          if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
+            return jsonResponse(
+              {
+                task_id: "task-1",
+                status: "pending",
+                files: [{ file_id: "file-1", status: "pending" }],
+              },
+              202,
+            );
+          }
+          throw new Error(`unexpected ${call.method} ${call.url}`);
+        }, calls);
+
+        assert.deepEqual(await client.submitPdf("C:/tmp/a.pdf"), {
+          taskID: "task-1",
+        });
+        // The tier list is read once per client
+        await client.submitPdf("C:/tmp/a.pdf");
+        assert.lengthOf(
+          calls.filter((call) => call.url.endsWith("/v1/tiers")),
+          1,
+        );
+      }
     });
 
     it("throws MinerUTaskFailedError when the task failed", async function () {

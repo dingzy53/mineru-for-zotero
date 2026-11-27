@@ -25,6 +25,7 @@ export type FluentMessageId =
   | 'parse-error-missing-api-key'
   | 'parse-error-not-pdf'
   | 'parse-error-overwrite'
+  | 'parse-error-unsupported-tier'
   | 'parse-error-upload'
   | 'parse-notice-mode-lite'
   | 'parse-notice-mode-precise'
