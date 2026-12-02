@@ -141,8 +141,7 @@ function getGlobal<T = unknown>(key: string): T {
   }
   try {
     const mainWindow = Zotero.getMainWindow?.() as unknown as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     return mainWindow?.[key] as T;
   } catch {
     return undefined as T;

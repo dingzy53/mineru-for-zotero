@@ -369,8 +369,7 @@ export function getBoxActionsElement(box: HTMLElement): HTMLElement | null {
 
   const querySelectorAll = box.querySelectorAll?.bind(box);
   const firstAction = querySelectorAll?.(".mineru-copy-box-actions")[0] as
-    | HTMLElement
-    | undefined;
+    HTMLElement | undefined;
   return firstAction ?? null;
 }
 

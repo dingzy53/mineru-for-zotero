@@ -492,8 +492,7 @@ export function isSafeCssCustomPropertyValue(value: string): boolean {
 /** Safely reads return value of getPropertyValue, compatible with test stub objects. */
 function getPropertyValue(
   computedStyle:
-    | CSSStyleDeclaration
-    | { getPropertyValue: (name: string) => string },
+    CSSStyleDeclaration | { getPropertyValue: (name: string) => string },
   name: string,
 ): string {
   return computedStyle.getPropertyValue(name).trim();

@@ -417,8 +417,7 @@ export function describeQueryError(
       : error.code;
   const lines = [header];
   const details = error.details as
-    | { candidates?: unknown; suggestions?: unknown }
-    | undefined;
+    { candidates?: unknown; suggestions?: unknown } | undefined;
   const candidates = details?.candidates;
   if (Array.isArray(candidates) && error.code === "ambiguous-attachment") {
     for (const candidate of candidates as Array<{

@@ -70,6 +70,25 @@ export class MinerUTaskFailedError extends MinerUTaskError {
 }
 
 /**
+ * Error raised before upload when the local server does not offer the tier
+ * chosen in settings. The choice is the user's, so the client never swaps in
+ * another tier on its own.
+ */
+export class MinerUUnsupportedTierError extends MinerUTaskError {
+  readonly tier: string;
+  readonly offered: string[];
+
+  constructor(tier: string, offered: string[]) {
+    super(
+      `The local MinerU server does not offer the "${tier}" tier. It offers: ${offered.join(", ")}.`,
+    );
+    this.name = "MinerUUnsupportedTierError";
+    this.tier = tier;
+    this.offered = offered;
+  }
+}
+
+/**
  * Convert an error code reported by MinerU to display text.
  *
  * The official cloud reports numbers such as `-60010` and strings such as

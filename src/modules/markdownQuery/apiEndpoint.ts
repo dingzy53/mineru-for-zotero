@@ -158,11 +158,7 @@ export function createMarkdownQueryEndpoint(service: MarkdownQueryService) {
             key: requireString(query.key, "key"),
             attachmentKey: optionalString(query.attachmentKey),
             granularity: optionalString(query.granularity) as
-              | "full"
-              | "headings"
-              | "section"
-              | "search"
-              | undefined,
+              "full" | "headings" | "section" | "search" | undefined,
             sectionPath: parseSectionPath(query.sectionPath),
             includeSubsections: parseOptionalBoolean(query.includeSubsections),
             q: optionalString(query.q),

@@ -3,6 +3,7 @@ export {
   MinerURequestError,
   MinerUTaskError,
   MinerUTaskFailedError,
+  MinerUUnsupportedTierError,
 } from "./errors";
 export { createMinerUClientForSettings } from "./factory";
 export { createV1MinerUClient } from "./v1";

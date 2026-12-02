@@ -23,6 +23,7 @@ import {
   readRawResultFromZip,
 } from "./result";
 import type { MinerUClient, MinerUClientOptions, ZipEntries } from "./types";
+import { runUpload, type UploadControl } from "./upload";
 import { readZipWithFileFallback } from "./zip";
 
 const DEFAULT_BASE_URL = "https://mineru.net/api";
@@ -93,22 +94,32 @@ export function createV4MinerUClient(
   // Pre-signed PUT to external object storage. Bare sandbox XHR can fail at the
   // cross-origin layer, so try the privileged global fetch (no Content-Type)
   // first, then Zotero.HTTP, then sandbox XHR.
-  const uploadCandidates: Array<
-    (url: string, body: Uint8Array) => Promise<Response>
-  > = [];
+  const uploadCandidates: UploadTransport[] = [];
   if (options.uploadBinary) {
     const upload = options.uploadBinary;
-    uploadCandidates.push((url, body) => upload(url, body));
+    uploadCandidates.push((url, body, control) =>
+      upload(url, body, undefined, control),
+    );
   } else if (options.fetch) {
-    uploadCandidates.push((url, body) => fetchLikeUpload(url, body));
+    uploadCandidates.push((url, body, control) =>
+      fetchLikeUpload(url, body, undefined, control),
+    );
   } else {
     if (globalFetch) {
-      uploadCandidates.push((url, body) =>
-        globalFetch(url, { method: "PUT", body }),
+      uploadCandidates.push((url, body, control) =>
+        globalFetch(url, {
+          method: "PUT",
+          body,
+          ...(control?.signal ? { signal: control.signal } : {}),
+        }),
       );
     }
-    uploadCandidates.push((url, body) => fetchLikeUpload(url, body));
-    uploadCandidates.push((url, body) => xhrUploadBinary(url, body));
+    uploadCandidates.push((url, body, control) =>
+      fetchLikeUpload(url, body, undefined, control),
+    );
+    uploadCandidates.push((url, body, control) =>
+      xhrUploadBinary(url, body, undefined, control),
+    );
   }
   const uploadBinary = createFallbackUpload(uploadCandidates);
   const downloadBinary =
@@ -224,7 +235,16 @@ export function createV4MinerUClient(
       // The upload URL is pre-signed object storage: never send the MinerU
       // API key, and do not set a Content-Type header (per the official docs).
       await requestOk(
-        () => uploadBinary(uploadURL, bytes),
+        () =>
+          runUpload(
+            (control) => uploadBinary(uploadURL, bytes, control),
+            { url: uploadURL, bytes: bytes.byteLength },
+            {
+              onProgress: submitOptions?.onUploadProgress,
+              log: options.log,
+              ...options.uploadLimits,
+            },
+          ),
         uploadURL,
         "upload",
         { method: "PUT" },
@@ -267,7 +287,11 @@ export function createV4MinerUClient(
   };
 }
 
-type UploadTransport = (url: string, body: Uint8Array) => Promise<Response>;
+type UploadTransport = (
+  url: string,
+  body: Uint8Array,
+  control?: UploadControl,
+) => Promise<Response>;
 
 /**
  * Upload through the first transport that gets an answer from the server.
@@ -282,12 +306,16 @@ type UploadTransport = (url: string, body: Uint8Array) => Promise<Response>;
 export function createFallbackUpload(
   transports: UploadTransport[],
 ): UploadTransport {
-  return async (url, body) => {
+  return async (url, body, control) => {
     let lastResponse: Response | undefined;
     let lastError: unknown;
     for (const transport of transports) {
+      // Timed out: don't start the same upload on another transport
+      if (control?.signal?.aborted) {
+        break;
+      }
       try {
-        const response = await transport(url, body);
+        const response = await transport(url, body, control);
         if (response.ok || (response.status >= 400 && response.status < 500)) {
           return response;
         }

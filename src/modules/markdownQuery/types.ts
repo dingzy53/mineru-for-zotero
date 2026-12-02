@@ -209,11 +209,7 @@ export interface ParseStatusReader {
  * Content granularity returned by Markdown queries.
  */
 export type MarkdownGranularity =
-  | "full"
-  | "headings"
-  | "section"
-  | "search"
-  | "locate";
+  "full" | "headings" | "section" | "search" | "locate";
 
 /**
  * Summary information for an item in query results.
@@ -251,11 +247,7 @@ export interface AttachmentSummary {
  * state, because it stays readable while a reparse runs or after one fails.
  */
 export type AttachmentParseState =
-  | "precise"
-  | "lite"
-  | "running"
-  | "failed"
-  | "none";
+  "precise" | "lite" | "running" | "failed" | "none";
 
 /**
  * One PDF attachment in a collection status report.

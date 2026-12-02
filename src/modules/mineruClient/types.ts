@@ -1,4 +1,5 @@
 import type { MinerUImageFile } from "../domain";
+import type { UploadControl, UploadLog, UploadProgress } from "./upload";
 
 export type MinerUParseSource = "online" | "local";
 export type MinerUParseMode = "precise" | "lite";
@@ -8,10 +9,7 @@ export type MinerUTier = "flash" | "basic" | "standard" | "advanced";
 
 /** Supported V1 parse job output formats. */
 export type MinerUOutputFormat =
-  | "markdown"
-  | "middle_json"
-  | "structured_content"
-  | "zip";
+  "markdown" | "middle_json" | "structured_content" | "zip";
 
 export type MinerUPreciseResult = {
   kind: "precise";
@@ -27,10 +25,16 @@ export type MinerULiteResult = {
 
 export type MinerUParseResult = MinerUPreciseResult | MinerULiteResult;
 
+export interface MinerUSubmitOptions {
+  pageRange?: string;
+  /** Bytes sent so far, from transports that report upload progress. */
+  onUploadProgress?: UploadProgress;
+}
+
 export interface MinerUClient {
   submitPdf(
     filePath: string,
-    options?: { pageRange?: string },
+    options?: MinerUSubmitOptions,
   ): Promise<{ taskID: string }>;
   pollTask(taskID: string): Promise<{
     status: "running" | "succeeded" | "failed";
@@ -48,7 +52,12 @@ export interface MinerUClientOptions {
     url: string,
     body: Uint8Array,
     headers?: Record<string, string>,
+    control?: UploadControl,
   ) => Promise<Response>;
+  /** Upload time limits; tests use small values. */
+  uploadLimits?: { timeoutMs?: number; stallMs?: number };
+  /** Diagnostic logger for uploads; defaults to `Zotero.debug`. */
+  log?: UploadLog;
   downloadBinary?: (
     url: string,
     headers?: Record<string, string>,
@@ -74,7 +83,10 @@ export interface V1Health {
   version?: string;
   features?: {
     webhook?: boolean;
+    /** MinerU 4.0.x parse jobs API. */
     output_formats?: string[];
+    /** MinerU 4.1+ tasks API. */
+    task_output_formats?: string[];
     sources?: string[];
   };
 }
@@ -131,6 +143,37 @@ export interface V1ParseJob {
   error?: V1ErrorDetail;
   files?: V1JobFile[];
   [key: string]: unknown;
+}
+
+// MinerU 4.1+ tasks API (`/v1/tasks`). The models are strict
+// (`extra="forbid"`), so requests send only the documented fields.
+
+export interface V1TaskUploadLink {
+  url?: string;
+  headers?: Record<string, string>;
+  expires_at?: number;
+}
+
+export interface V1TaskFile {
+  file_id?: string;
+  file_name?: string;
+  status?: string;
+  upload?: V1TaskUploadLink | null;
+  result_url?: string | null;
+  error?: V1ErrorDetail;
+}
+
+export interface V1Task {
+  task_id?: string;
+  status?: string;
+  files?: V1TaskFile[];
+  error?: V1ErrorDetail;
+  [key: string]: unknown;
+}
+
+export interface V1TierList {
+  object?: string;
+  data?: { id?: string; description?: string; current_model?: string | null }[];
 }
 
 export interface V1ErrorEnvelope {

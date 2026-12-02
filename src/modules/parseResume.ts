@@ -62,12 +62,10 @@ export function createTaskResume(
     pdfMtime,
     pageCount,
     chunkSize,
-    chunks: expectedChunks.map(
-      (chunk): TaskChunkRecord => ({
-        ...chunk,
-        status: "pending",
-      }),
-    ),
+    chunks: expectedChunks.map((chunk): TaskChunkRecord => ({
+      ...chunk,
+      status: "pending",
+    })),
   };
 }
 export async function persistTaskResume(

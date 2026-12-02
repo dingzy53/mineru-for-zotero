@@ -623,7 +623,7 @@ export function forwardWheelToUnderlyingElement(
     return false;
   }
 
-  let target: Element | null = null;
+  let target: Element | null;
   const restoreOverlayHitTesting = disableOverlayHitTesting(root);
   try {
     target = elementFromPoint(event.clientX, event.clientY);

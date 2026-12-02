@@ -1,4 +1,5 @@
 import { errorCodeText, MinerUTaskError } from "./errors";
+import type { UploadControl } from "./upload";
 import type { FetchLike } from "./types";
 
 /**
@@ -38,11 +39,13 @@ export function fetchUploadBinary(request: FetchLike) {
     url: string,
     body: Uint8Array,
     headers?: Record<string, string>,
+    control?: UploadControl,
   ): Promise<Response> =>
     request(url, {
       method: "PUT",
       body,
       ...(headers ? { headers } : {}),
+      ...(control?.signal ? { signal: control.signal } : {}),
     });
 }
 
@@ -86,13 +89,31 @@ export function xhrUploadBinary(
   url: string,
   body: Uint8Array,
   headers?: Record<string, string>,
+  control?: UploadControl,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
+    if (control?.signal?.aborted) {
+      reject(new Error("Upload aborted"));
+      return;
+    }
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     xhr.responseType = "arraybuffer";
     for (const [name, value] of Object.entries(headers ?? {})) {
       xhr.setRequestHeader(name, value);
+    }
+    control?.signal?.addEventListener("abort", () => xhr.abort(), {
+      once: true,
+    });
+    xhr.onabort = () => reject(new Error("Upload aborted"));
+    if (control?.onProgress && xhr.upload) {
+      xhr.upload.addEventListener("progress", (event) => {
+        const progress = event as ProgressEvent;
+        control.onProgress?.(
+          progress.loaded,
+          progress.lengthComputable ? progress.total : body.byteLength,
+        );
+      });
     }
     xhr.onload = () => {
       if (xhr.status === 0 && isEmptyResponseBody(xhr.response)) {
@@ -161,11 +182,21 @@ export async function zoteroHttpFetch(
   const url = getRequestURL(input);
   let xhr: XMLHttpRequest;
   try {
+    const signal = init?.signal ?? undefined;
     xhr = await Zotero.HTTP.request(getRequestMethod(input, init), url, {
       body: normalizeRequestBody(init?.body),
       ...(headers ? { headers } : {}),
       responseType: "arraybuffer",
       successCodes: false,
+      // Zotero.HTTP has no signal option; abort its XHR directly
+      ...(signal
+        ? {
+            requestObserver: (request: XMLHttpRequest) =>
+              signal.addEventListener("abort", () => request.abort(), {
+                once: true,
+              }),
+          }
+        : {}),
     });
   } catch (error) {
     const status =
@@ -174,6 +205,7 @@ export async function zoteroHttpFetch(
     if (status === 0) {
       throw new Error(
         `Cannot reach ${formatOrigin(url)} (connection refused or interrupted)`,
+        { cause: error },
       );
     }
     throw error;

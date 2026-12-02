@@ -63,7 +63,7 @@ Parse notices are failure-only. Success states emit no UI notices. Errors (empty
 `createMinerUClientForSettings()` selects a client from `parseSource`:
 
 - `online` → `mineruClient/v4.ts`, the documented official precise API (`POST /v4/file-urls/batch` → PUT → `GET /v4/extract-results/batch/{batch_id}` → `full_zip_url`).
-- `local` → `mineruClient/v1.ts`, the self-hosted MinerU 4.0 V1 API (`/v1/health`, `/v1/uploads`, `/v1/parse/jobs`, `/v1/files/…/content`), selected per `parseTier`.
+- `local` → `mineruClient/v1.ts`, the self-hosted MinerU 4 V1 API: the 4.1+ tasks API (`/v1/tasks`) or the 4.0.x jobs API (`/v1/uploads`, `/v1/parse/jobs`), both with `/v1/health` and `/v1/files/…/content`, selected per `parseTier`.
 
 Do **not** route the official cloud through V1: its output-format conversion can fail with `file_conversion_failed` (`-60015`/`-60016`, "file conversion failed"), while v4 reliably returns a single `full_zip_url`. The official cloud only exposes `standard`, so `parseManager` forces `standard` for online (v4 uses `model_version: "vlm"`).
 
@@ -77,9 +77,18 @@ API limits:
 
 ### V1 Parsing Flow (local)
 
-The local client (`mineruClient/v1.ts`):
+The local client (`mineruClient/v1.ts`) speaks two protocols. `detectV1Protocol()` picks one from `GET /v1/health`: `features.task_output_formats` present (MinerU 4.1+) → tasks API; otherwise → the 4.0.x jobs API. Only a successful health answer is cached per client instance. A 4xx (no health endpoint) keeps the jobs API. A 5xx (4.1+ answers 503 while its models load) or no answer is thrown under the caller's stage, never guessed, so polling reconnects with backoff. The `/v1/tiers` list is likewise cached only once it has been read.
 
-1. `GET /v1/health` discovers `features.sources` and `features.output_formats`.
+**Tasks API (MinerU 4.1+).** The request models are strict (`extra="forbid"`), so send only documented fields.
+
+1. `POST /v1/tasks` with `{ files: [{ file_name, bytes, sha256sum?, page_range? }], tier?, output_formats: ["default"] }` returns `task_id` and, per file, an `upload` link (`url`, `headers`, `expires_at`). `file_name` must end in `.pdf` (`taskFileName()`), because the server picks the parser from the extension.
+2. If the file has an `upload` link, PUT the PDF bytes there with exactly its `headers` (Bearer token only when same-origin). No link means the server already holds bytes with that `sha256sum` and started the file. Chunks run one after another, so later chunks of one PDF don't upload again while the server still keeps the first upload (its file retention period). The client caches the PDF's size and hash per instance. If the upload fails, the client cancels the task (`POST /v1/tasks/{id}/cancel`, best effort) and rethrows: no task ID is stored, so Resume creates a new task.
+3. `GET /v1/tasks/{task_id}` polls `waiting-file`/`pending`/`running`/`completed`/`partial`/`failed`/`canceled` (`mapTaskStatus()`); errors are in `files[].error` or `error`, `{ code, message, param }`. An unknown or expired task answers 404 `task_not_found`, which the parse manager treats as a lost task.
+4. The `default` output is one zip from `GET /v1/files/{file_id}/content`: `markdown.md`, `middle_json.json`, `structured_content.json`, `images/…`.
+
+**Jobs API (MinerU 4.0.x).**
+
+1. `features.sources` and `features.output_formats` from `/v1/health` decide the source and output formats.
 2. If `local` is advertised, submit `source: { type: "local", path }`; otherwise upload via `POST /v1/uploads` → PUT `upload_url` with `upload_headers` → `POST /v1/uploads/{id}/complete` to obtain `file_id`. The client caches the `file_id` per instance so chunked jobs reuse one upload.
 3. `POST /v1/parse/jobs` with `{ files, tier?, output_formats }` returns `job_id`.
 4. `GET /v1/parse/jobs/{job_id}` polls `queued`/`running`/`completed`/`partial`/`failed`/`canceled`.
@@ -106,6 +115,8 @@ HTTP error bodies are summarized as `status <n>; <code>: <message>` by `extractJ
 ## Presigned URL Uploads
 
 The V1 client sends exactly the `upload_method`, `upload_url`, and `upload_headers` returned by `POST /v1/uploads`, attaching the MinerU Bearer token only when the upload URL is same-origin with the API base — never to an external presigned host. The V4 client uploads to the pre-signed OSS URL with no headers.
+
+Every PDF upload (V1 tasks and jobs, V4) goes through `runUpload()` in `mineruClient/upload.ts`. Its limit is `uploadTimeoutMs(bytes)` until the transport reports progress, then `UPLOAD_STALL_MS` without progress. It aborts the transport through `UploadControl.signal`, passes `onProgress` on to `submitPdf({ onUploadProgress })`, and logs start, end and failure with `Zotero.debug`. Logs name only the origin and path: a pre-signed query string is a credential. A timeout is `MinerUUploadTimeoutError` (stage `upload`, status 408). It is never retried automatically, and `requestOk()` passes it through unchanged. XHR reports progress; `fetch` and `Zotero.HTTP` only abort.
 
 ### Result Download & ZIP Handling
 
@@ -156,7 +167,7 @@ The optional sync folder copies results into `[CitationKey] - [Title]` format. S
 
 ### Large PDFs
 
-Large PDFs are chunked by passing `page_range` (for example `201-400`) to `POST /v1/parse/jobs`; the plugin never splits the PDF locally. `getPdfPageCount()` (Zotero bundled pdf.js) decides the chunk count. Do not reintroduce `pdftk`, `parallelSplit`, or local chunk files.
+Large PDFs are chunked by passing `page_range` (for example `201-400`) to `POST /v1/tasks` or `POST /v1/parse/jobs`; the plugin never splits the PDF locally. `getPdfPageCount()` (Zotero bundled pdf.js) decides the chunk count. Do not reintroduce `pdftk`, `parallelSplit`, or local chunk files.
 
 ## Cross-Platform Compatibility
 

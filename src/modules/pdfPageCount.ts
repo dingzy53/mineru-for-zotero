@@ -31,8 +31,7 @@ type EvalWindow = {
 
 export async function getPdfPageCount(filePath: string): Promise<number> {
   const mainWindow = Zotero.getMainWindow?.() as unknown as
-    | EvalWindow
-    | undefined;
+    EvalWindow | undefined;
   if (!mainWindow?.eval) {
     return -1;
   }

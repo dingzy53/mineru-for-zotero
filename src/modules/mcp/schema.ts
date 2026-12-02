@@ -3,12 +3,7 @@
 import { ToolError } from "./errors";
 
 export type SchemaType =
-  | "string"
-  | "integer"
-  | "number"
-  | "boolean"
-  | "array"
-  | "object";
+  "string" | "integer" | "number" | "boolean" | "array" | "object";
 
 /** The subset of JSON Schema our tool definitions use. */
 export interface JSONSchema {

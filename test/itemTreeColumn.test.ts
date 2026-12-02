@@ -203,8 +203,7 @@ describe("itemTreeColumn", function () {
     ensureAddonRuntime();
     let refreshCount = 0;
     let receivedRegistration:
-      | ReturnType<typeof createMinerUParseColumnRegistration>
-      | undefined;
+      ReturnType<typeof createMinerUParseColumnRegistration> | undefined;
 
     await registerItemTreeColumn({
       itemTreeManager: {

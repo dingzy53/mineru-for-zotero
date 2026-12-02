@@ -633,7 +633,7 @@ function getAttachmentDir(root: string, ref: AttachmentKeyRef): string {
 async function readResultContentFlagsFromDir(
   dir: string,
 ): Promise<{ hasImages: boolean; hasBoxes: boolean }> {
-  let hasBoxes = false;
+  let hasBoxes: boolean;
   try {
     const boxes = await readJson(joinPath(dir, BOXES_FILE));
     hasBoxes = Array.isArray(boxes) && boxes.length > 0;

@@ -1,6 +1,7 @@
 import { assert } from "chai";
 import {
   openExternalURL,
+  registerLocalApiTest,
   registerMcpSettings,
   registerPrefsScripts,
   registerPreferenceValueSync,
@@ -261,6 +262,59 @@ describe("preferenceScript", function () {
     } finally {
       setMcpEnabled(true);
     }
+  });
+
+  it("tests the local API URL in the field and shows the answer", async function () {
+    const id = (suffix: string) =>
+      `zotero-prefpane-mineruForZotero-local-api-${suffix}`;
+    const button = fakePreferenceElement("");
+    const input = fakePreferenceElement("http://127.0.0.1:9000");
+    const result = fakePreferenceElement("");
+    const document = fakePreferenceDocument({
+      [id("test")]: button,
+      [id("base-url")]: input,
+      [id("test-result")]: result,
+    });
+    const probed: string[][] = [];
+    const answers = [
+      {
+        ok: true as const,
+        version: "4.2.3",
+        protocol: "tasks" as const,
+        tiers: ["flash", "standard"],
+      },
+      {
+        ok: false as const,
+        reason: "unreachable" as const,
+        message: "connection refused",
+      },
+    ];
+    registerLocalApiTest(fakePreferenceWindow(document), {
+      probe: async (url, key) => {
+        probed.push([url, key]);
+        return answers.shift()!;
+      },
+      apiKey: () => "secret",
+    });
+
+    button.emit("click");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(probed, [["http://127.0.0.1:9000", "secret"]]);
+    assert.include(
+      result.textContent,
+      "mineruForZotero-pref-local-api-test-ok ",
+    );
+    assert.include(result.textContent, '"tiers":"flash, standard"');
+    assert.include(result.textContent, '"version":"4.2.3"');
+    assert.isNull(button.getAttribute("disabled"));
+
+    button.emit("click");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.include(
+      result.textContent,
+      "mineruForZotero-pref-local-api-test-unreachable",
+    );
+    assert.include(result.textContent, "connection refused");
   });
 
   it("renders the MCP endpoint, token and commands, and copies them", async function () {

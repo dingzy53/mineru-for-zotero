@@ -66,6 +66,16 @@ export async function requestOk(
   try {
     response = await request(url, init);
   } catch (error) {
+    // Already a request error (an upload timeout, say): keep its status.
+    // A ReferenceError is a bug in the plugin, not a network failure:
+    // wrapped as status 0 it would read "cannot reach the server".
+    // (TypeError stays wrapped: fetch reports network failures with it.)
+    if (
+      error instanceof MinerURequestError ||
+      error instanceof ReferenceError
+    ) {
+      throw error;
+    }
     throw new MinerURequestError(stage, 0, errorMessage(error));
   }
   if (!response.ok) {
