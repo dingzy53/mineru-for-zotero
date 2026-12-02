@@ -1633,6 +1633,25 @@ describe("parseManager", function () {
     assert.include(messages, "parse-error-local-api-unavailable");
   });
 
+  it("does not report a plugin bug during a local parse as an unreachable server", async function () {
+    const messages: string[] = [];
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      getParseSource: () => "local",
+      client: {
+        submitPdf: async () => {
+          throw new ReferenceError("AbortController is not defined");
+        },
+        pollTask: async () => ({ status: "succeeded" }),
+        downloadResult: async () => ({ kind: "lite", markdown: "# Lite" }),
+      },
+    });
+
+    await manager.parseAttachment(pdfAttachment());
+
+    assert.notInclude(messages, "parse-error-local-api-unavailable");
+  });
+
   it("retries transient local polling failures without resubmitting", async function () {
     const messages: string[] = [];
     let submitCount = 0;

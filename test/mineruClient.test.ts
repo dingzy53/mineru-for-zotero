@@ -12,7 +12,7 @@ import {
   fallbackDownloadBinary,
   normalizeResponseStatus,
 } from "../src/modules/mineruClient/http";
-import { requestJson } from "../src/modules/mineruClient/api";
+import { requestJson, requestOk } from "../src/modules/mineruClient/api";
 import {
   detectV1Protocol,
   extractJobError,
@@ -22,6 +22,7 @@ import {
 import { createFallbackUpload } from "../src/modules/mineruClient/v4";
 import { readZip } from "../src/modules/mineruClient/zip";
 import { probeLocalMinerU } from "../src/modules/mineruClient/probe";
+import { isRetryableNetworkError } from "../src/modules/parseNetwork";
 
 const ONLINE_BASE = "https://mineru.net/api";
 const LOCAL_BASE = "http://127.0.0.1:8000";
@@ -1363,6 +1364,47 @@ describe("mineruClient (V1)", function () {
       }
       assert.instanceOf(error, MinerUTaskFailedError);
       assert.include((error as Error).message, "boom");
+    });
+  });
+
+  describe("requestOk", function () {
+    const init = { method: "PUT" };
+
+    it("reports a network failure as status 0", async function () {
+      try {
+        await requestOk(
+          async () => {
+            throw new TypeError(
+              "NetworkError when attempting to fetch resource.",
+            );
+          },
+          "http://127.0.0.1:8000/upload",
+          "upload",
+          init,
+        );
+        assert.fail("expected a rejection");
+      } catch (error) {
+        assert.instanceOf(error, MinerURequestError);
+        assert.equal((error as MinerURequestError).status, 0);
+      }
+    });
+
+    it("passes a ReferenceError through instead of calling it a network failure", async function () {
+      const bug = new ReferenceError("AbortController is not defined");
+      try {
+        await requestOk(
+          async () => {
+            throw bug;
+          },
+          "http://127.0.0.1:8000/upload",
+          "upload",
+          init,
+        );
+        assert.fail("expected a rejection");
+      } catch (error) {
+        assert.strictEqual(error, bug);
+        assert.isFalse(isRetryableNetworkError(error, "local"));
+      }
     });
   });
 });
