@@ -12,6 +12,7 @@ import {
   createV1MinerUClient,
   MinerUFileAccessError,
   MinerURequestError,
+  MinerUUnsupportedTierError,
 } from "../src/modules/mineruClient";
 import { normalizedBoxes } from "./domainFixtures";
 import { createStorage } from "../src/modules/storage";
@@ -1633,6 +1634,33 @@ describe("parseManager", function () {
     assert.include(messages, "parse-error-local-api-unavailable");
   });
 
+  it("shows the readable tier notice on the task card, not the error class", async function () {
+    const messages: string[] = [];
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      getParseSource: () => "local",
+      client: {
+        submitPdf: async () => {
+          throw new MinerUUnsupportedTierError("advanced", ["flash", "basic"]);
+        },
+        pollTask: async () => ({ status: "succeeded" }),
+        downloadResult: async () => ({ kind: "lite", markdown: "# Lite" }),
+      },
+    });
+
+    await withTestLocale(() =>
+      manager.parseAttachment(pdfAttachment({ id: 7120 })),
+    );
+
+    const task = taskStore.getTask("7120");
+    assert.equal(task?.status, "failed");
+    assert.equal(
+      task?.error,
+      "The local MinerU server does not offer this tier",
+    );
+    assert.deepEqual(messages, ["parse-error-unsupported-tier"]);
+  });
+
   it("does not report a plugin bug during a local parse as an unreachable server", async function () {
     const messages: string[] = [];
     const manager = createParseManager({
@@ -2504,6 +2532,8 @@ async function withTestLocale<T>(run: () => Promise<T>): Promise<T> {
       "The parse result does not contain box data",
     "mineruForZotero-parse-error-empty-lite-markdown":
       "Lite parse returned no Markdown",
+    "mineruForZotero-parse-error-unsupported-tier":
+      "The local MinerU server does not offer this tier",
   };
   const globals = globalThis as typeof globalThis & { addon?: unknown };
   const hadAddon = "addon" in globals;

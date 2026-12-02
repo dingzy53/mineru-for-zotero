@@ -1241,10 +1241,15 @@ async function runParseAttachment(
 
     // Persist the failure before alerting, so the failed state does not depend
     // on the user dismissing the notice (parallel failures queue their alerts).
+    // Without a message argument, the localized notice is the readable text;
+    // String(error) would show the error class name on the task card.
     await taskStore.updateTaskStatus(
       String(attachment.id),
       "failed",
-      failure.args?.message || String(error),
+      failure.args?.message ||
+        (failure.args
+          ? getSafeMessageText(failure.id, failure.args)
+          : String(error)),
     );
     dependencies.showMessage(failure.id, failure.args);
   }
