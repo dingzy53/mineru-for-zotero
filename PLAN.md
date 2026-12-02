@@ -1,6 +1,6 @@
 # PLAN: 2026-11-27 Zotero 10 review and backlog triage (mineru-for-zotero)
 
-> Branch: `refactor/zotero10-review` (from `main` at `193388b`, after PR #3) · Date: 2026-11-27 · Status: **items 1–6 implemented, one commit each; the in-Zotero suite and the Mac UAT are still open**. Earlier plans are kept below the separator.
+> Branch: `refactor/zotero10-review` (from `main` at `193388b`, after PR #3) · Date: 2026-11-27 · Status: **items 1–6 implemented; the in-Zotero suite passes in CI (Zotero 10.0.8). The Mac UAT (2026-12-02) found an upload blocker, now fixed; the upload checks need a Mac re-test**. Earlier plans are kept below the separator.
 
 ## Context
 
@@ -185,6 +185,26 @@ Strings go in `preferences.ftl`. Tests go in `test/preferenceScript.test.ts`, wi
   - Test button for both API types;
   - a stalled-upload timeout, by throttling or cutting the network mid-upload.
 - The real profile keeps port 23119.
+
+## Mac UAT (2026-12-02, Zotero 10.0.9, macOS 14 arm64)
+
+Passed: Test button (4.2.3, 4.0.12, server down, online note), tier check before upload, Task Manager (existing result, Stop keeps resume data), sync folder, reader overlay and copy, MCP over HTTP and the bridge (including Zotero quit), main-window close/reopen ×3.
+
+**Blocker, fixed:** every upload failed with `AbortController is not defined`, on local 4.2.3, local 4.0.12 and online. Zotero's plugin sandbox (`xpcom/plugins.js`) has `fetch` and `XMLHttpRequest` but no `AbortController`. The tests run in a window, so CI passed.
+
+- `mineruClient/abort.ts` takes the constructor from a window: the hidden window first on macOS, the main window first elsewhere. Without either, the upload runs without a signal and the time limit still ends it.
+- A startup test checks this in the real plugin sandbox. A lint rule bans `new AbortController()` and other window-only globals in `src`.
+- `requestOk` no longer wraps a `ReferenceError` as status 0, which the local API reported as "Cannot reach the local MinerU server".
+- The task card showed `MinerUUnsupportedTierError: …`; it now shows the localized tier message.
+
+**Still to re-test on the Mac:** a local parse through the real upload on 4.2.x and 4.0.x (not `--allow-local-source`), one online parse, and the stalled-upload timeout. The 503 warm-up path wasn't reached (neither server answered 503); unit tests cover it.
+
+**Backlog from the UAT** (not regressions from this branch):
+
+- Reader: Cmd-click doesn't multi-select on macOS (only Shift/Ctrl; `metaKey` unhandled).
+- Copy: a display formula "with $" uses single `$…\tag{5}$`; should be `$$…$$`.
+- MCP: `mineru_collection_status` rejects a slash path like `UAT/Demo` (zotero-S2 accepts it); the key works.
+- Startup: `uncaught exception: undefined` once or twice, unattributed, just after the item-tree column and notifier register; and `ItemTreeColumnManager` deprecation warnings for `defaultIn`/`disableIn`.
 
 ## Commits
 
