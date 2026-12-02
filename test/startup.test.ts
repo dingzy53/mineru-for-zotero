@@ -6,6 +6,45 @@ describe("startup", function () {
     assert.isNotEmpty(Zotero[config.addonInstance]);
   });
 
+  // The plugin's code runs in Zotero's plugin sandbox, not in this test
+  // window: a bare `new AbortController()` passed every test here and failed
+  // every upload in a real install. Check the fallback where the code runs.
+  it("gets a working AbortController in the plugin sandbox", async function () {
+    const Cu = Components.utils as unknown as {
+      getGlobalForObject(object: object): object;
+      evalInSandbox(source: string, sandbox: object): unknown;
+    };
+    const sandbox = Cu.getGlobalForObject(
+      Zotero[config.addonInstance].hooks as object,
+    );
+    // Same lookup as src/modules/mineruClient/abort.ts
+    const result = await (Cu.evalInSandbox(
+      `(async () => {
+        const windows = Zotero.isMac
+          ? [() => Services.appShell.hiddenDOMWindow, () => Zotero.getMainWindow()]
+          : [() => Zotero.getMainWindow(), () => Services.appShell.hiddenDOMWindow];
+        let Ctor = typeof AbortController === "function" ? AbortController : undefined;
+        for (const getWindow of windows) {
+          if (Ctor) break;
+          try { Ctor = getWindow()?.AbortController; } catch {}
+        }
+        if (typeof Ctor !== "function") return "no AbortController";
+        const controller = new Ctor();
+        let heard = false;
+        controller.signal.addEventListener("abort", () => { heard = true; }, { once: true });
+        controller.abort();
+        try {
+          await fetch("data:text/plain,x", { signal: controller.signal });
+          return "fetch ignored the signal";
+        } catch (error) {
+          return heard ? error.name : "listener not called";
+        }
+      })()`,
+      sandbox,
+    ) as Promise<string>);
+    assert.equal(result, "AbortError");
+  });
+
   it("does not inject the legacy item-context DOM menu", function () {
     const doc = Zotero.getMainWindow().document;
 

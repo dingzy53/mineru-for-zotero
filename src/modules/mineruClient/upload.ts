@@ -1,3 +1,4 @@
+import { createAbortController } from "./abort";
 import { MinerURequestError } from "./errors";
 
 /**
@@ -69,7 +70,10 @@ export async function runUpload(
   const where = describeURL(target.url);
   const limitMs = options.timeoutMs ?? uploadTimeoutMs(target.bytes);
   const stallMs = options.stallMs ?? UPLOAD_STALL_MS;
-  const controller = new AbortController();
+  // The plugin sandbox has no AbortController of its own (see abort.ts).
+  // Without one the transport can't be stopped, but the limit still ends
+  // the wait.
+  const controller = createAbortController();
   const started = Date.now();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -82,14 +86,22 @@ export async function runUpload(
     timer = setTimeout(() => {
       // Settle with the timeout first: aborting makes the transport reject too
       rejectTimeout(new MinerUUploadTimeoutError(`${reason} (${where})`));
-      controller.abort();
+      try {
+        controller?.abort();
+      } catch {
+        // A controller borrowed from a window that has since closed
+      }
     }, ms);
   };
   arm(limitMs, `upload did not finish within ${formatDuration(limitMs)}`);
 
-  log(`MinerU upload started: ${where}, ${target.bytes} bytes`);
+  log(
+    `MinerU upload started: ${where}, ${target.bytes} bytes${
+      controller ? "" : " (no AbortController: the transport can't be stopped)"
+    }`,
+  );
   const attempt = upload({
-    signal: controller.signal,
+    signal: controller?.signal,
     onProgress: (sent, total) => {
       arm(stallMs, `upload made no progress for ${formatDuration(stallMs)}`);
       options.onProgress?.(sent, total);

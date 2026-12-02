@@ -8,6 +8,7 @@ import {
   UPLOAD_MIN_TIMEOUT_MS,
   type UploadControl,
 } from "../src/modules/mineruClient/upload";
+import { createAbortController } from "../src/modules/mineruClient/abort";
 import { createFallbackUpload } from "../src/modules/mineruClient/v4";
 import { createUploadProgressReporter } from "../src/modules/parseManager";
 
@@ -198,4 +199,68 @@ describe("upload guard", function () {
 
     assert.lengthOf(reports, 3);
   });
+
+  describe("createAbortController", function () {
+    it("uses the global AbortController when there is one", function () {
+      const controller = createAbortController([
+        () => {
+          throw new Error("no window needed");
+        },
+      ]);
+      assert.instanceOf(controller, AbortController);
+    });
+
+    it("borrows the constructor from a window in the plugin sandbox", async function () {
+      await withoutGlobalAbortController((Saved) => {
+        const controller = createAbortController([
+          () => {
+            throw new Error("no hidden window here");
+          },
+          () => null,
+          () => ({ AbortController: Saved }),
+        ]);
+        assert.instanceOf(controller, Saved);
+        controller?.abort();
+        assert.isTrue(controller?.signal.aborted);
+      });
+    });
+
+    it("returns undefined when no window offers one", async function () {
+      await withoutGlobalAbortController(() => {
+        assert.isUndefined(createAbortController([() => null, () => ({})]));
+      });
+    });
+
+    it("still times out an upload when no AbortController can be found", async function () {
+      await withoutGlobalAbortController(async () => {
+        const logs: string[] = [];
+        const error = await rejectionOf(
+          runUpload(
+            () => new Promise<Response>(() => {}),
+            { url: PRESIGNED, bytes: 4 },
+            { timeoutMs: 20, log: (message) => logs.push(message) },
+          ),
+        );
+        assert.instanceOf(error, MinerUUploadTimeoutError);
+        assert.isTrue(logs.some((line) => line.includes("upload started")));
+      });
+    });
+  });
 });
+
+/**
+ * Zotero's plugin sandbox has no AbortController; tests run where one exists.
+ * Hide the global for the duration of `run`.
+ */
+async function withoutGlobalAbortController<T>(
+  run: (Saved: typeof AbortController) => Promise<T> | T,
+): Promise<T> {
+  const globals = globalThis as { AbortController?: typeof AbortController };
+  const Saved = globals.AbortController as typeof AbortController;
+  globals.AbortController = undefined;
+  try {
+    return await run(Saved);
+  } finally {
+    globals.AbortController = Saved;
+  }
+}
