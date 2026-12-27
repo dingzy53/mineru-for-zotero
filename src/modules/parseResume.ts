@@ -24,17 +24,21 @@ export function createTaskResume(
   chunkSize: number,
   chunkCount: number,
 ): TaskResumeRecord {
+  pageCount = Number.isSafeInteger(pageCount) && pageCount > 0 ? pageCount : 0;
   const expectedChunks = Array.from({ length: chunkCount }, (_, index) => ({
     index,
     startPage: index * chunkSize + 1,
-    endPage: Math.min((index + 1) * chunkSize, pageCount),
+    endPage: pageCount
+      ? Math.min((index + 1) * chunkSize, pageCount)
+      : undefined,
   }));
   const canReuse =
     existing?.source === source &&
     existing.mode === mode &&
     existing.filePath === filePath &&
     existing.pdfMtime === pdfMtime &&
-    existing.pageCount === pageCount &&
+    (existing.pageCount === pageCount ||
+      (chunkCount === 1 && existing.pageCount <= 0)) &&
     existing.chunkSize === chunkSize &&
     existing.chunks.length === expectedChunks.length &&
     expectedChunks.every((expected) => {
@@ -42,7 +46,8 @@ export function createTaskResume(
       return (
         actual?.index === expected.index &&
         actual.startPage === expected.startPage &&
-        actual.endPage === expected.endPage
+        (actual.endPage === expected.endPage ||
+          (chunkCount === 1 && existing.pageCount <= 0))
       );
     });
 
@@ -50,7 +55,12 @@ export function createTaskResume(
     return {
       ...existing,
       localApiBaseURL,
-      chunks: existing.chunks.map((chunk) => ({ ...chunk })),
+      // Upgrade old -1 sentinels without discarding the submitted task ID.
+      pageCount,
+      chunks: existing.chunks.map((chunk, index) => ({
+        ...chunk,
+        ...expectedChunks[index],
+      })),
     };
   }
 

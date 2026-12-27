@@ -832,10 +832,19 @@ async function runParseAttachment(
     parseColumnRunning = true;
     phase = "submit";
 
-    const pageCount = dependencies.getPdfPageCount
+    const measuredPages = dependencies.getPdfPageCount
       ? await dependencies.getPdfPageCount(filePath)
       : await getPdfPageCount(filePath);
     throwIfCancelled(attachmentTaskID);
+    // An unchanged document can still have a usable saved page count if
+    // pdf.js is temporarily unavailable. Never send an invented page range.
+    const knownPages = (n: number) =>
+      Number.isSafeInteger(n) && n > 0 ? n : 0;
+    const pageCount =
+      knownPages(measuredPages) || knownPages(task.resume?.pageCount ?? 0);
+    const pageLabel = pageCount
+      ? ` (${pageCount} ${pageCount === 1 ? "page" : "pages"})`
+      : "";
     const CHUNK_SIZE = CHUNK_PAGE_LIMIT;
     const chunks = Math.max(1, Math.ceil(pageCount / CHUNK_SIZE));
     const resume = createTaskResume(
@@ -857,7 +866,7 @@ async function runParseAttachment(
       detail:
         chunks > 1
           ? `[Auto-Split] Prepared ${chunks} parts (maximum ${CHUNK_SIZE} pages each)`
-          : `Uploading full document (${pageCount} pages)...`,
+          : `Uploading full document${pageLabel}...`,
     });
     const results: any[] = new Array(chunks);
     const taskIDs: string[] = new Array(chunks);
@@ -874,6 +883,7 @@ async function runParseAttachment(
       throwIfCancelled(attachmentTaskID);
       const chunk = resume.chunks[i];
       const { startPage, endPage } = chunk;
+      const previousCache = chunk.resultPath;
       const cachePath = chunk.resultPath
         ? toNativePath(chunk.resultPath)
         : joinNativePath(
@@ -882,7 +892,10 @@ async function runParseAttachment(
           );
       chunk.resultPath = cachePath;
 
-      const cached = await readChunkResult(cachePath);
+      // Only reuse a file belonging to this exact saved range.
+      const cached = previousCache
+        ? await readChunkResult(cachePath)
+        : undefined;
       if (cached) {
         results[i] = cached;
         taskIDs[i] = chunk.taskID ?? "";
@@ -895,7 +908,7 @@ async function runParseAttachment(
         String(attachment.id),
         split
           ? `[Auto-Split] Processing part ${i + 1}/${chunks} (Pages ${startPage}-${endPage})`
-          : `Uploading full document (${pageCount} pages)...`,
+          : `Uploading full document${pageLabel}...`,
       );
 
       const submit = async (): Promise<void> => {
@@ -992,7 +1005,7 @@ async function runParseAttachment(
         if (!split) {
           await updateTaskDetail(
             String(attachment.id),
-            `Waiting for MinerU to parse (${pageCount} pages)...`,
+            `Waiting for MinerU to parse${pageLabel}...`,
           );
         }
         try {
@@ -1033,7 +1046,8 @@ async function runParseAttachment(
         throw error;
       }
       throwIfCancelled(attachmentTaskID);
-      res._chunkPageCount = split ? endPage - startPage + 1 : pageCount;
+      res._chunkPageCount =
+        split && endPage !== undefined ? endPage - startPage + 1 : pageCount;
 
       // The cache is written before the chunk is marked succeeded. If the
       // process fails later, this chunk can be skipped safely on resume.

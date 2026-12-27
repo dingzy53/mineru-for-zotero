@@ -1955,6 +1955,48 @@ describe("parseManager", function () {
     assert.equal(chunk?.taskID, "batch-kept");
   });
 
+  it("resumes an uncounted full document without resubmitting or displaying negative pages", async function () {
+    const messages: string[] = [];
+    const details: string[] = [];
+    let submits = 0;
+    let polls = 0;
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      getPdfPageCount: async () => (polls ? 10 : -1),
+      client: {
+        submitPdf: async (_path, options) => {
+          submits++;
+          assert.isUndefined(options?.pageRange);
+          return { taskID: "unknown-length" };
+        },
+        pollTask: async (id) => {
+          assert.equal(id, "unknown-length");
+          if (++polls === 1) throw new MinerURequestError("poll", 401, "test");
+          return { status: "succeeded" };
+        },
+        downloadResult: async () => preciseResultFixture(),
+      },
+    });
+    const attachment = pdfAttachment({ id: 7212 });
+    const unsubscribe = taskStore.subscribe(() =>
+      details.push(taskStore.getTask("7212")?.detail ?? ""),
+    );
+    try {
+      await manager.parseAttachment(attachment);
+      const resume = taskStore.getTask("7212")?.resume;
+      assert.equal(resume?.pageCount, 0);
+      assert.isUndefined(resume?.chunks[0].endPage);
+      assert.include(details, "Uploading full document...");
+      assert.include(details, "Waiting for MinerU to parse...");
+      assert.notInclude(details.join(" "), "-1 pages");
+      await manager.parseAttachment(attachment, { force: true, resume: true });
+      assert.equal(submits, 1);
+      assert.equal(taskStore.getTask("7212")?.status, "succeeded");
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("uses the configured online API timeout", async function () {
     const messages: string[] = [];
     let pollCount = 0;

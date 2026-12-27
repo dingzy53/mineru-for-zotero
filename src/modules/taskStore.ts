@@ -9,7 +9,8 @@ export type TaskChunkStatus = "pending" | "submitted" | "succeeded";
 export interface TaskChunkRecord {
   index: number;
   startPage: number;
-  endPage: number;
+  /** Omitted for a full document of unknown length. */
+  endPage?: number;
   status: TaskChunkStatus;
   taskID?: string;
   resultPath?: string;
@@ -21,6 +22,7 @@ export interface TaskResumeRecord {
   localApiBaseURL?: string;
   filePath: string;
   pdfMtime: number;
+  /** Zero when the local PDF reader could not count pages. */
   pageCount: number;
   chunkSize: number;
   chunks: TaskChunkRecord[];
