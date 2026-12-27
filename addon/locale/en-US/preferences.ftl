@@ -1,5 +1,6 @@
 pref-api-service-title = API Service
-pref-api-key = MinerU API Token
+pref-api-key = Online MinerU API token
+pref-local-api-key = Local server token (optional)
 pref-api-source-title = API Type
 pref-api-source-online =
     .label = Online API

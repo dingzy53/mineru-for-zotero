@@ -50,6 +50,15 @@ export function setPref<K extends keyof PluginPrefsMap>(
   return Zotero.Prefs.set(`${PREFS_PREFIX}.${key}`, value, true);
 }
 
+export function getLocalApiKey(): string {
+  const value = getPref("localApiKey");
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function setLocalApiKey(value: string) {
+  return setPref("localApiKey", value);
+}
+
 export function getApiKey(): string {
   const value = getPref("apiKey");
   return typeof value === "string" ? value : "";

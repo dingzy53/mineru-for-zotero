@@ -845,7 +845,9 @@ describe("parseManager", function () {
     const manager = createParseManager({
       ...baseDependencies(messages),
       client: undefined,
-      getApiKey: () => "",
+      getApiKey: () => {
+        throw new Error("local parsing must not read the cloud token");
+      },
       getParseSource: () => "local",
       getLocalApiBaseURL: () => "http://127.0.0.1:9000",
       getSaveImages: () => false,
@@ -871,6 +873,26 @@ describe("parseManager", function () {
       localApiBaseURL: "http://127.0.0.1:9000",
       saveImages: false,
     });
+  });
+
+  it("selects only the credential for the configured service", async function () {
+    const used: string[] = [];
+    for (const source of ["local", "online"] as const) {
+      const deps = baseDependencies([]);
+      const manager = createParseManager({
+        ...deps,
+        client: undefined,
+        getApiKey: () => "online-test",
+        getLocalApiKey: () => " local-test ",
+        getParseSource: () => source,
+        createClient: (settings) => {
+          used.push(settings.apiKey);
+          return deps.client!;
+        },
+      });
+      await manager.parseAttachment(pdfAttachment());
+    }
+    assert.deepEqual(used, ["local-test", "online-test"]);
   });
 
   it("stops before network calls when the API Key is missing", async function () {

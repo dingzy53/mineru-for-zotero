@@ -54,14 +54,14 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 ## Setup
 
 1. Open **Edit → Settings → MinerU for Zotero** (**Zotero → Settings** on macOS).
-2. Get your API Key from [MinerU API Token Management](https://mineru.net/apiManage/token) and enter it.
+2. For online parsing, enter your [MinerU API token](https://mineru.net/apiManage/token). For a self-hosted server, fill in **Local server token** only if that server requires authentication.
 3. Choose the `API Type`:
    - `Online API` uses the official MinerU cloud and always parses at the `standard` tier.
    - `Local API` points at a self-hosted MinerU 4 server (default `http://127.0.0.1:8000`); enter its address and pick a `Parse Tier` (`flash`, `basic`, `standard`, or `advanced`). If the server doesn't offer that tier, the parse stops before uploading and names the tiers it does offer. Click **Test** next to the address to check it: it shows the server's MinerU version and tiers, or why it can't be reached. The test only reads `/v1/health` and `/v1/tiers`. The online token has no such test, because MinerU's online API has no request that checks a token without spending quota.
 4. The two parse timeouts cover waiting for MinerU to finish a PDF. Uploads have their own limit: an upload stops after 3 minutes without progress (or, where no progress is reported, after a limit scaled to the file size, at least 30 minutes). The Task Manager shows upload progress for the local API. Resume uploads it again.
 5. Optional: enable `Save parsed result images` if you want images from MinerU results to be saved locally.
 
-The API Key is stored only in local Zotero preferences.
+**Upgrading a local server setup** — Earlier versions shared one token field. The previous value stays in the online field. If that value was a local token, move it to **Local server token** and clear the online field before switching services.
 
 ## Parse a PDF
 
@@ -343,7 +343,7 @@ Common error codes:
 
 - **Online API:** the PDF is sent to MinerU for parsing. The plugin gets an upload link from `mineru.net`, uploads the file to MinerU's cloud storage, and downloads the result from MinerU's download server. MinerU's own terms and privacy policy apply.
 - **Local API:** the PDF goes only to the server address you set.
-- **API key:** stored in your local Zotero preferences and sent only to `mineru.net`.
+- Zotero stores the two tokens in separate local preferences. Local tests and parses use only the local server token. Check the address before running **Test** or switching servers.
 - **Files:** results go to the `mineru-copy` folder in your Zotero data directory, and to the sync folder if you set one.
 - **MCP server (for AI agents):** enabled by default on `127.0.0.1` and protected by a 256-bit bearer token stored in Zotero preferences (plus `Origin` header rejection for browser pages). Authenticated callers can read stored Markdown file paths and start parses. The plugin copies the stdio bridge script into `<Zotero data directory>/mineru-mcp/`, and the bridge caches tool metadata (no paper content, no token) in `~/.cache/mineru-for-zotero/`. When Zotero's debug output is enabled, it logs request headers including the bearer token.
 - **Local Markdown query API:** off by default. When on, it answers only on this computer (`127.0.0.1`) and has no token of its own.

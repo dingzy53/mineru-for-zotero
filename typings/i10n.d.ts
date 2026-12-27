@@ -61,6 +61,7 @@ export type FluentMessageId =
   | 'pref-formula-copy-without'
   | 'pref-help'
   | 'pref-local-api-base-url'
+  | 'pref-local-api-key'
   | 'pref-local-api-test'
   | 'pref-local-api-test-api-jobs'
   | 'pref-local-api-test-api-tasks'

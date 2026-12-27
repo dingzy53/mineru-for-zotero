@@ -1,6 +1,7 @@
 import { config } from "../../package.json";
 import {
-  getApiKey,
+  getLocalApiKey,
+  setLocalApiKey,
   getLocalApiBaseURL,
   getMarkdownApiEnabled,
   getMcpEnabled,
@@ -216,7 +217,7 @@ export interface LocalApiTestDeps {
 
 const defaultLocalApiTestDeps: LocalApiTestDeps = {
   probe: (baseURL, apiKey) => probeLocalMinerU(baseURL, apiKey),
-  apiKey: getApiKey,
+  apiKey: getLocalApiKey,
 };
 
 /**
@@ -295,6 +296,11 @@ export function registerPreferenceValueSync(document: Document): void {
     document,
     `zotero-prefpane-${config.addonRef}-api-key`,
     setApiKey,
+  );
+  registerTextPreferenceSync(
+    document,
+    `zotero-prefpane-${config.addonRef}-local-api-key`,
+    setLocalApiKey,
   );
   registerChoicePreferenceSync<ParseSource>(
     document,

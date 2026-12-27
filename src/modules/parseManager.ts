@@ -33,6 +33,7 @@ import { createStorage, type StorageAdapter } from "./storage";
 import { getString } from "../utils/locale";
 import {
   getApiKey,
+  getLocalApiKey,
   getLocalApiTimeoutMinutes,
   getOnlineApiTimeoutMinutes,
   getLocalApiBaseURL,
@@ -141,6 +142,7 @@ function isTaskAborted(id: string): boolean {
 
 export interface ParseManagerDependencies {
   getApiKey: () => string;
+  getLocalApiKey?: () => string;
   getParseSource?: () => ParseSource;
   getParseTier?: () => ParseTier;
   getLocalApiBaseURL?: () => string;
@@ -283,7 +285,7 @@ async function parseAttachmentsWithDependencies(
 
   const source = getCurrentParseSource(dependencies);
   const mode: ParseMode = "precise";
-  const apiKey = dependencies.getApiKey().trim();
+  const apiKey = getServerApiKey(dependencies, source);
   if (requiresApiKey(source) && !apiKey) {
     dependencies.showMessage("parse-error-missing-api-key");
     return;
@@ -737,7 +739,7 @@ async function runParseAttachment(
 
   const source = getCurrentParseSource(dependencies);
   const mode: ParseMode = "precise";
-  const apiKey = dependencies.getApiKey().trim();
+  const apiKey = getServerApiKey(dependencies, source);
   const localApiBaseURL = dependencies.getLocalApiBaseURL?.() ?? "";
   if (requiresApiKey(source) && !apiKey) {
     await failPendingTask(
@@ -1501,6 +1503,7 @@ export function isMinerUGeneratedAttachment(item: Zotero.Item): boolean {
 function createDefaultDependencies(): ParseManagerDependencies {
   return {
     getApiKey,
+    getLocalApiKey,
     getParseSource,
     getParseTier,
     getLocalApiBaseURL,
@@ -1578,6 +1581,17 @@ function getPollTimeoutMs(
       ? (dependencies.getLocalApiTimeoutMinutes?.() ?? 30)
       : (dependencies.getOnlineApiTimeoutMinutes?.() ?? 6);
   return minutes * 60 * 1000;
+}
+
+function getServerApiKey(
+  deps: ParseManagerDependencies,
+  source: ParseSource,
+): string {
+  // Local parsing also supports servers with no authentication. Never use the
+  // cloud token as a fallback when the local setting is blank.
+  return source === "local"
+    ? (deps.getLocalApiKey?.().trim() ?? "")
+    : deps.getApiKey().trim();
 }
 
 function requiresApiKey(source: ParseSource): boolean {

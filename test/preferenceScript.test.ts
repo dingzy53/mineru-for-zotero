@@ -10,6 +10,8 @@ import {
   getMarkdownApiEnabled,
   getMcpEnabled,
   getMcpToken,
+  getLocalApiKey,
+  setLocalApiKey,
   getLocalApiBaseURL,
   getLocalApiTimeoutMinutes,
   getOnlineApiTimeoutMinutes,
@@ -39,10 +41,12 @@ describe("preferenceScript", function () {
       'data-l10n-id="mineruForZotero-pref-api-service-title"',
       'id="zotero-prefpane-mineruForZotero-api-key"',
       'id="zotero-prefpane-mineruForZotero-online-api-timeout-minutes"',
+      'id="zotero-prefpane-mineruForZotero-local-api-key"',
       'id="zotero-prefpane-mineruForZotero-local-api-base-url"',
       'id="zotero-prefpane-mineruForZotero-local-api-timeout-minutes"',
       'id="zotero-prefpane-mineruForZotero-parse-source"',
       'id="zotero-prefpane-mineruForZotero-parse-tier"',
+      'id="zotero-prefpane-mineruForZotero-formula-copy-action"',
       'data-l10n-id="mineruForZotero-pref-data-storage-title"',
       'id="zotero-prefpane-mineruForZotero-save-images"',
       'id="zotero-prefpane-mineruForZotero-status-tags"',
@@ -170,6 +174,22 @@ describe("preferenceScript", function () {
       assert.equal(getLocalApiTimeoutMinutes(), 30);
     } finally {
       setLocalApiTimeoutMinutes(30);
+    }
+  });
+
+  it("stores the local server token in its own preference", function () {
+    const input = fakePreferenceElement("");
+    const document = fakePreferenceDocument({
+      "zotero-prefpane-mineruForZotero-local-api-key": input,
+    });
+    const previous = getLocalApiKey();
+    try {
+      registerPreferenceValueSync(document);
+      input.value = " local-only ";
+      input.emit("change");
+      assert.equal(getLocalApiKey(), "local-only");
+    } finally {
+      setLocalApiKey(previous);
     }
   });
 

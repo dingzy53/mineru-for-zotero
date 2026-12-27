@@ -8,6 +8,7 @@ declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
       "apiKey": string;
+      "localApiKey": string;
       "parseSource": string;
       "parseTier": string;
       "localApiBaseURL": string;
