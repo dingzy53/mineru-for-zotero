@@ -40,6 +40,17 @@
     </hbox>
     <hbox align="center" style="gap: 6px">
       <label
+        for="zotero-prefpane-__addonRef__-local-api-key"
+        data-l10n-id="pref-local-api-key"
+      ></label>
+      <html:input
+        type="password"
+        id="zotero-prefpane-__addonRef__-local-api-key"
+        preference="localApiKey"
+      ></html:input>
+    </hbox>
+    <hbox align="center" style="gap: 6px">
+      <label
         for="zotero-prefpane-__addonRef__-local-api-base-url"
         data-l10n-id="pref-local-api-base-url"
       ></label>
@@ -110,6 +121,20 @@
         <html:div data-l10n-id="pref-parse-tier-help"></html:div>
       </vbox>
     </hbox>
+  </vbox>
+  <vbox>
+    <label>
+      <html:h2 data-l10n-id="pref-formula-copy-title"></html:h2>
+    </label>
+    <radiogroup
+      id="zotero-prefpane-__addonRef__-formula-copy-action"
+      native="true"
+      preference="formulaCopyAction"
+    >
+      <radio data-l10n-id="pref-formula-copy-menu" value="menu" />
+      <radio data-l10n-id="pref-formula-copy-with" value="with-dollar" />
+      <radio data-l10n-id="pref-formula-copy-without" value="without-dollar" />
+    </radiogroup>
   </vbox>
   <vbox>
     <label>

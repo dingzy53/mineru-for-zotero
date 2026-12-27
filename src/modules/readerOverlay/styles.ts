@@ -5,6 +5,7 @@ export const READER_OVERLAY_STYLE_ID = "mineru-copy-overlay-styles";
 export const READER_OVERLAY_THEME_VARIABLES = [
   "--material-toolbar",
   "--fill-primary",
+  "--color-sidepane",
 ] as const;
 
 const COPY_ICON_SVG =
@@ -20,6 +21,10 @@ export const READER_OVERLAY_CSS = `
   inset: 0;
   z-index: 2147483000;
   pointer-events: none;
+}
+
+.mineru-copy-wheel-through * {
+  pointer-events: none !important;
 }
 
 .mineru-copy-page-layer {
@@ -74,6 +79,7 @@ export const READER_OVERLAY_CSS = `
 }
 
 .mineru-copy-overlay-root:not(.mineru-copy-select-panel-active):not(.mineru-copy-formula-menu-active).mineru-copy-mode-hover .mineru-copy-box:hover,
+.mineru-copy-mode-hover .mineru-copy-box:focus-within,
 .mineru-copy-mode-hover .mineru-copy-box-hovered,
 .mineru-copy-mode-hover .mineru-copy-box-actions-active {
   opacity: 1;
@@ -159,6 +165,7 @@ export const READER_OVERLAY_CSS = `
 }
 
 .mineru-copy-overlay-root:not(.mineru-copy-select-panel-active):not(.mineru-copy-formula-menu-active) .mineru-copy-box:hover .mineru-copy-box-actions,
+.mineru-copy-box:focus-within .mineru-copy-box-actions,
 .mineru-copy-box-hovered .mineru-copy-box-actions,
 .mineru-copy-box-actions-active .mineru-copy-box-actions,
 .mineru-copy-select-panel-open {
@@ -289,15 +296,18 @@ export const READER_OVERLAY_CSS = `
   top: calc(100% + 6px);
 }
 
-.mineru-copy-menu-group:hover .mineru-copy-menu,
-.mineru-copy-formula-menu-open .mineru-copy-menu,
-.mineru-copy-formula-copy-group:hover .mineru-copy-formula-menu,
-.mineru-copy-formula-menu-open .mineru-copy-formula-menu {
-  display: flex;
+.mineru-copy-box:focus-within {
+  z-index: 2147483002;
 }
 
-.mineru-copy-formula-copy-group:hover .mineru-copy-formula-menu,
-.mineru-copy-formula-menu-open .mineru-copy-formula-menu {
+.mineru-copy-box:focus-visible,
+.mineru-copy-toolbar-button:focus-visible,
+.mineru-copy-menu-item:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+.mineru-copy-formula-menu-open .mineru-copy-menu {
   display: flex;
 }
 
@@ -336,7 +346,6 @@ export const READER_OVERLAY_CSS = `
   box-sizing: border-box;
   pointer-events: auto;
   padding: 8px;
-  box-sizing: border-box;
   border: 1px solid rgba(0, 0, 0, 0.16);
   border-radius: 7px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
@@ -394,21 +403,22 @@ export const READER_OVERLAY_CSS = `
 }
 `;
 
-/** Ensures overlay styles are injected into the reader document and refreshes content on theme changes. */
-export function ensureReaderOverlayStyles(doc: Document): void {
-  const css = `${createReaderOverlayThemeCss(doc)}${createBoxTypeColorCss()}${READER_OVERLAY_CSS}`;
-  const existingStyle = doc.getElementById(READER_OVERLAY_STYLE_ID);
-  if (existingStyle) {
-    if (existingStyle.textContent !== css) {
-      existingStyle.textContent = css;
-    }
-    return;
-  }
+const staticStyles = createBoxTypeColorCss() + READER_OVERLAY_CSS;
+const appliedThemes = new WeakMap<Element, string>();
 
-  const style = doc.createElement("style");
-  style.id = READER_OVERLAY_STYLE_ID;
-  style.textContent = css;
-  doc.head?.append(style);
+/** Refresh only on attachment and periodic theme checks. The style element
+ * belongs to the reader document and may be replaced on navigation. */
+export function ensureReaderOverlayStyles(doc: Document): void {
+  const theme = createReaderOverlayThemeCss(doc);
+  let style = doc.getElementById(READER_OVERLAY_STYLE_ID);
+  if (!style) {
+    style = doc.createElement("style");
+    style.id = READER_OVERLAY_STYLE_ID;
+    doc.head?.append(style);
+  }
+  if (appliedThemes.get(style) === theme) return;
+  style.textContent = theme + staticStyles;
+  appliedThemes.set(style, theme);
 }
 
 /** Generates CSS variable rules colored by box type:
@@ -430,7 +440,7 @@ export function createReaderOverlayThemeCss(doc: Document): string {
     return value ? [`  ${name}: ${value};`] : [];
   });
   return declarations.length > 0
-    ? `:root {\n${declarations.join("\n")}\n}\n`
+    ? `.mineru-copy-overlay-root {\n${declarations.join("\n")}\n}\n`
     : "";
 }
 

@@ -9,7 +9,8 @@ export type TaskChunkStatus = "pending" | "submitted" | "succeeded";
 export interface TaskChunkRecord {
   index: number;
   startPage: number;
-  endPage: number;
+  /** Omitted for a full document of unknown length. */
+  endPage?: number;
   status: TaskChunkStatus;
   taskID?: string;
   resultPath?: string;
@@ -21,6 +22,7 @@ export interface TaskResumeRecord {
   localApiBaseURL?: string;
   filePath: string;
   pdfMtime: number;
+  /** Zero when the local PDF reader could not count pages. */
   pageCount: number;
   chunkSize: number;
   chunks: TaskChunkRecord[];
@@ -39,28 +41,32 @@ export interface TaskRecord {
   updatedAt: number;
 }
 
-class TaskManagerStore {
+export class TaskManagerStore {
   private tasks = new Map<string, TaskRecord>();
   private listeners = new Set<() => void>();
-  private dataFile: string;
+  private dataFile?: string;
   private saveQueue: Promise<void> = Promise.resolve();
-  private loadPromise: Promise<void>;
+  private loadPromise?: Promise<void>;
+  private loaded = false;
 
-  constructor() {
-    this.dataFile = getTaskStoreFilePath();
-    this.loadPromise = this.load();
-  }
+  constructor(
+    private readonly resolvePath: () => Promise<string> = async () => {
+      await Zotero.initializationPromise;
+      return getTaskStoreFilePath();
+    },
+  ) {}
 
   private async load() {
     if (typeof IOUtils !== "undefined") {
       try {
+        this.dataFile = await this.resolvePath();
         if (await IOUtils.exists(this.dataFile)) {
           const content = await IOUtils.readUTF8(this.dataFile);
           const records: TaskRecord[] = JSON.parse(content);
-          let hasStaleRunningTask = false;
+          let hasInterruptedTasks = false;
           records.forEach((record) => {
             const task = { ...record };
-            if (task.status === "running") {
+            if (task.status === "running" || task.status === "pending") {
               task.status = "failed";
               task.error = task.resume
                 ? "The previous Zotero session ended; resume this task to continue."
@@ -68,11 +74,11 @@ class TaskManagerStore {
               task.detail = task.resume
                 ? "Resume available for the saved MinerU task."
                 : "Retry available for the saved MinerU task.";
-              hasStaleRunningTask = true;
+              hasInterruptedTasks = true;
             }
             this.tasks.set(task.id, task);
           });
-          if (hasStaleRunningTask) {
+          if (hasInterruptedTasks) {
             await this.save();
           }
           this.notify();
@@ -84,15 +90,17 @@ class TaskManagerStore {
   }
 
   private save(): Promise<void> {
-    if (typeof IOUtils === "undefined") {
+    const file = this.dataFile;
+    if (typeof IOUtils === "undefined" || !file) {
       return Promise.resolve();
     }
 
-    const records = Array.from(this.tasks.values());
+    // Snapshot nested resume metadata before enqueuing the atomic write.
+    const records = JSON.stringify(Array.from(this.tasks.values()));
     this.saveQueue = this.saveQueue.then(async () => {
       try {
-        await IOUtils.writeUTF8(this.dataFile, JSON.stringify(records), {
-          tmpPath: this.dataFile + ".tmp",
+        await IOUtils.writeUTF8(file, records, {
+          tmpPath: file + ".tmp",
         });
       } catch (e) {
         ztoolkit.log("Failed to save mineru_tasks.json", e);
@@ -102,7 +110,11 @@ class TaskManagerStore {
   }
 
   public waitUntilLoaded(): Promise<void> {
-    return this.loadPromise;
+    // The module is evaluated before initialization. The data directory is
+    // available at startup, when this method is first called.
+    return (this.loadPromise ??= this.load().then(() => {
+      this.loaded = true;
+    }));
   }
 
   public getTasks(): TaskRecord[] {
@@ -120,17 +132,19 @@ class TaskManagerStore {
     return this.tasks.get(id);
   }
 
-  public upsertTask(task: TaskRecord): Promise<void> {
+  public async upsertTask(task: TaskRecord): Promise<void> {
+    if (!this.loaded) await this.waitUntilLoaded();
     this.tasks.set(task.id, { ...task, updatedAt: Date.now() });
     this.notify();
     return this.save();
   }
 
-  public updateTaskStatus(
+  public async updateTaskStatus(
     id: string,
     status: TaskStatus,
     error?: string,
   ): Promise<void> {
+    if (!this.loaded) await this.waitUntilLoaded();
     const task = this.tasks.get(id);
     if (!task) {
       return Promise.resolve();
@@ -153,8 +167,13 @@ class TaskManagerStore {
    * Critical resume metadata uses upsertTask's returned promise directly;
    * this method is useful for lifecycle and UI actions.
    */
-  public waitForPersistence(): Promise<void> {
-    return this.saveQueue;
+  public async waitForPersistence(): Promise<void> {
+    await this.loadPromise;
+    let pending;
+    do {
+      pending = this.saveQueue;
+      await pending;
+    } while (pending !== this.saveQueue);
   }
 
   /**
@@ -164,6 +183,7 @@ class TaskManagerStore {
    * here; a cleared record would otherwise strand its chunk files forever.
    */
   public async clearHistory(): Promise<void> {
+    if (!this.loaded) await this.waitUntilLoaded();
     const removed: TaskRecord[] = [];
     for (const [id, task] of this.tasks.entries()) {
       if (isFinishedTaskStatus(task.status)) {
@@ -175,7 +195,7 @@ class TaskManagerStore {
     await this.save();
 
     for (const task of removed) {
-      if (!task.resume) {
+      if (!task.resume || this.tasks.has(task.id)) {
         continue;
       }
       await removeTaskResumeDirectory(Number(task.id));

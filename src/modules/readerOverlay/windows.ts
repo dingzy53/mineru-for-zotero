@@ -5,7 +5,11 @@ export function readerOverlayNeedsWindowSync(
   reader: _ZoteroTypes.ReaderInstance,
 ): boolean {
   const state = getReaderOverlayStateForReader(reader);
-  if (!state || state.mode === "off") {
+  if (
+    !state ||
+    state.mode === "off" ||
+    state.pendingRevision === state.renderRevision
+  ) {
     return false;
   }
 

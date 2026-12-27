@@ -24,17 +24,21 @@ export function createTaskResume(
   chunkSize: number,
   chunkCount: number,
 ): TaskResumeRecord {
+  pageCount = Number.isSafeInteger(pageCount) && pageCount > 0 ? pageCount : 0;
   const expectedChunks = Array.from({ length: chunkCount }, (_, index) => ({
     index,
     startPage: index * chunkSize + 1,
-    endPage: Math.min((index + 1) * chunkSize, pageCount),
+    endPage: pageCount
+      ? Math.min((index + 1) * chunkSize, pageCount)
+      : undefined,
   }));
   const canReuse =
     existing?.source === source &&
     existing.mode === mode &&
     existing.filePath === filePath &&
     existing.pdfMtime === pdfMtime &&
-    existing.pageCount === pageCount &&
+    (existing.pageCount === pageCount ||
+      (chunkCount === 1 && existing.pageCount <= 0)) &&
     existing.chunkSize === chunkSize &&
     existing.chunks.length === expectedChunks.length &&
     expectedChunks.every((expected) => {
@@ -42,7 +46,8 @@ export function createTaskResume(
       return (
         actual?.index === expected.index &&
         actual.startPage === expected.startPage &&
-        actual.endPage === expected.endPage
+        (actual.endPage === expected.endPage ||
+          (chunkCount === 1 && existing.pageCount <= 0))
       );
     });
 
@@ -50,7 +55,12 @@ export function createTaskResume(
     return {
       ...existing,
       localApiBaseURL,
-      chunks: existing.chunks.map((chunk) => ({ ...chunk })),
+      // Upgrade old -1 sentinels without discarding the submitted task ID.
+      pageCount,
+      chunks: existing.chunks.map((chunk, index) => ({
+        ...chunk,
+        ...expectedChunks[index],
+      })),
     };
   }
 
@@ -74,13 +84,14 @@ export async function persistTaskResume(
 ): Promise<void> {
   task.resume = resume;
   const current = taskStore.getTask(task.id);
+  if (!current) return;
   const completed = resume.chunks.filter(
     (chunk) => chunk.status === "succeeded",
   ).length;
   // A cancelled or failed record must not be rewritten as running by a late
   // resume write, otherwise the next poll tick would overwrite the cancel.
   const status =
-    current?.status === "failed" || current?.status === "cancelled"
+    current.status === "failed" || current.status === "cancelled"
       ? current.status
       : "running";
   await taskStore.upsertTask({
@@ -89,15 +100,15 @@ export async function persistTaskResume(
     resume,
     status,
     progress: Math.round((completed / resume.chunks.length) * 100),
-    error: status === "running" ? undefined : current?.error,
+    error: status === "running" ? undefined : current.error,
   });
 }
 export async function updateTaskDetail(
   id: string,
-  detail: string,
+  detail: string | undefined,
 ): Promise<void> {
   const current = taskStore.getTask(id);
-  if (!current) {
+  if (!current || current.status !== "running") {
     return;
   }
   await taskStore.upsertTask({ ...current, detail });

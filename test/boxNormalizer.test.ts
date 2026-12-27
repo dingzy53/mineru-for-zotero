@@ -568,6 +568,60 @@ describe("boxNormalizer", function () {
     assert.equal(boxes[5].formula, "a+b");
   });
 
+  it("keeps the outer crop index and falls back to page and block positions", function () {
+    const bbox = [0, 0, 1, 1];
+    const boxes = normalizeMinerUBoxes({
+      schema: "docvortex.middle",
+      pages: [
+        null,
+        {
+          blocks: [
+            {
+              type: "image",
+              index: 12,
+              bbox,
+              content: [{ type: "image_body", index: 0 }],
+            },
+            {
+              type: "table",
+              bbox,
+              content: [{ type: "table_body", content: "<table></table>" }],
+            },
+          ],
+        },
+      ],
+    });
+    assert.deepEqual(
+      boxes.map((box) => box.cropStem),
+      ["page_1_image_12", "page_1_table_1"],
+    );
+    assert.equal(boxes[1].tableFormats?.html, "<table></table>");
+    assert.isUndefined(boxes[1].tableFormats?.markdown);
+  });
+
+  it("preserves plain hyperlink text and separates adjacent math", function () {
+    const [box] = normalizeMinerUBoxes({
+      schema: "docvortex.middle",
+      pages: [
+        {
+          blocks: [
+            {
+              type: "text",
+              bbox: [0, 0, 1, 1],
+              content: [
+                null,
+                { type: "hyperlink", content: "see" },
+                { type: "equation_inline", content: "x" },
+                { type: "text", content: "here" },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(box.markdown, "see $x$ here");
+  });
+
   it("joins docvortex inline spans into paragraph markdown", function () {
     const boxes = normalizeMinerUBoxes({
       schema: "docvortex.middle",

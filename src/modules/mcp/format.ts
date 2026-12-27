@@ -1,3 +1,4 @@
+import { collectionPaths } from "../markdownQuery/collections";
 import { MarkdownQueryError } from "../markdownQuery/types";
 import type {
   AttachmentSummary,
@@ -58,20 +59,7 @@ export function formatCollections(
   libraryID: number,
   collections: CollectionSummary[],
 ): string {
-  const byKey = new Map(collections.map((col) => [col.key, col]));
-  const pathOf = (col: CollectionSummary): string => {
-    const names: string[] = [];
-    const seen = new Set<string>();
-    for (
-      let current: CollectionSummary | undefined = col;
-      current && !seen.has(current.key);
-      current = current.parentKey ? byKey.get(current.parentKey) : undefined
-    ) {
-      seen.add(current.key);
-      names.unshift(current.name);
-    }
-    return names.join("/");
-  };
+  const pathOf = collectionPaths(collections);
   const rows = collections
     .map((col) => ({ path: pathOf(col), key: col.key }))
     .sort((a, b) => a.path.localeCompare(b.path));
@@ -394,7 +382,9 @@ const QUERY_ERROR_HINTS: Partial<Record<MarkdownQueryError["code"], string>> = {
   "attachment-not-found":
     "attachment_key must be one of the item's PDF keys; mineru_search_items lists them.",
   "collection-not-found":
-    "Call mineru_list_collections and pass a collection key or exact name.",
+    "Call mineru_list_collections and pass a collection key, full path or exact name.",
+  "ambiguous-collection":
+    "Use a key from mineru_list_collections to choose one collection.",
   "ambiguous-attachment":
     "Call again with attachment_key set to one of the candidate keys.",
   "parse-result-not-found":

@@ -8,6 +8,7 @@ export type MarkdownQueryErrorCode =
   | "pdf-attachment-not-found"
   | "attachment-not-found"
   | "collection-not-found"
+  | "ambiguous-collection"
   | "ambiguous-attachment"
   | "parse-result-not-found"
   | "section-not-found"

@@ -3,11 +3,16 @@ import {
   formatFormulaBoxForCopy,
   formatTableBoxForCopy,
 } from "../copyFormatter";
+import { getFormulaCopyAction } from "../../utils/prefs";
 import { safeReaderOverlayCleanup } from "./diagnostics";
 import { hasClassName, isInsideClassTarget } from "./dom";
 import { readerOverlayString, showReaderOverlayNotice } from "./notice";
 import { copyBoxImageFromStorage, copyText, isImageCopyBox } from "./copy";
-import { setBoxSelectedClass, selectBoxRange } from "./selection";
+import {
+  setBoxSelectedClass,
+  hasSelectionModifier,
+  applyReaderOverlayBoxSelectionFromElement,
+} from "./selection";
 import type {
   NormalizedBox,
   OverlayMode,
@@ -19,11 +24,6 @@ import type { TableCopyFormat, TableCopyTextFormat } from "../domain";
 const ACTIVE_BOX_ACTIONS_CLASS = "mineru-copy-box-actions-active";
 const SELECT_PANEL_TOP_GUARD_PX = 80;
 const VIEWPORT_EDGE_GUARD_PX = 8;
-const selectPanelCloseHandlerDocs = new WeakSet<Document>();
-const selectPanelOptionsByDoc = new WeakMap<
-  Document,
-  ReaderOverlaySelectionOptions
->();
 const HORIZONTAL_PLACEMENT_CLASSES = [
   "mineru-copy-toolbar-shift-right",
   "mineru-copy-toolbar-shift-left",
@@ -50,30 +50,42 @@ export function buildReaderOverlayRoot(
 ): { root: HTMLDivElement; cleanup: () => void } {
   const root = doc.createElement("div");
   root.className = `mineru-copy-overlay-root mineru-copy-mode-${mode}`;
-  const selectableRawIndexes = [
-    ...(selectionOptions.selectableRawIndexes ?? []),
-  ];
-  const rangeSelectableRawIndexes = [
-    ...(selectionOptions.rangeSelectableRawIndexes ?? []),
-  ];
+  const selectable = new Set(selectionOptions.selectableRawIndexes);
+  const rangeSelectable = new Set(selectionOptions.rangeSelectableRawIndexes);
 
   const IntersectionObserverClass =
     doc.defaultView?.IntersectionObserver ?? IntersectionObserver;
   const boxesByLayer = new WeakMap<HTMLDivElement, NormalizedBox[]>();
+  let disposed = false;
   const observer = new IntersectionObserverClass(
     (entries: IntersectionObserverEntry[]) => {
+      if (disposed) return;
       for (const entry of entries) {
+        const layer = entry.target as HTMLDivElement;
         if (entry.isIntersecting) {
-          const layer = entry.target as HTMLDivElement;
           if (!layer.dataset.rendered) {
             layer.dataset.rendered = "true";
             const pageBoxes = boxesByLayer.get(layer) || [];
             const fragment = doc.createDocumentFragment();
-            for (const box of pageBoxes) {
-              fragment.append(createBoxElement(doc, box, selectionOptions));
+            for (const [index, box] of pageBoxes.entries()) {
+              const element = createBoxElement(doc, box, selectionOptions);
+              // One tab stop per page. Arrow keys move to the next box.
+              element.tabIndex = index === 0 ? 0 : -1;
+              fragment.append(element);
             }
             layer.append(fragment);
           }
+        } else if (
+          layer.dataset.rendered &&
+          !layer.contains(doc.activeElement) &&
+          !layer.querySelector(
+            ".mineru-copy-select-panel-open, .mineru-copy-formula-menu-open",
+          )
+        ) {
+          // The margin keeps adjacent pages warm. Selection lives in the
+          // shared index set and is restored when the page comes back.
+          layer.replaceChildren();
+          delete layer.dataset.rendered;
         }
       }
     },
@@ -84,31 +96,53 @@ export function buildReaderOverlayRoot(
     const layer = doc.createElement("div");
     layer.className = "mineru-copy-page-layer";
     layer.dataset.pageNumber = String(page.page);
+    layer.addEventListener("keydown", (input) => {
+      const event = input as KeyboardEvent;
+      const current = event.target as HTMLElement;
+      if (
+        current?.parentElement !== layer ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const next =
+        event.key === "ArrowDown"
+          ? current.nextElementSibling
+          : event.key === "ArrowUp"
+            ? current.previousElementSibling
+            : null;
+      if (!next) return;
+      stopOverlayActionEvent(event);
+      current.tabIndex = -1;
+      (next as HTMLElement).tabIndex = 0;
+      (next as HTMLElement).focus();
+    });
 
     const renderableBoxes = getRenderablePageBoxes(page.boxes);
     for (const box of renderableBoxes) {
-      if (!selectableRawIndexes.includes(box.rawIndex)) {
-        selectableRawIndexes.push(box.rawIndex);
-      }
-      if (
-        isRangeSelectableBox(box) &&
-        !rangeSelectableRawIndexes.includes(box.rawIndex)
-      ) {
-        rangeSelectableRawIndexes.push(box.rawIndex);
-      }
+      selectable.add(box.rawIndex);
+      if (isRangeSelectableBox(box)) rangeSelectable.add(box.rawIndex);
     }
     boxesByLayer.set(layer, renderableBoxes);
     observer.observe(layer);
     root.append(layer);
   }
+  const selectableRawIndexes = [...selectable];
+  const rangeSelectableRawIndexes = [...rangeSelectable];
   selectionOptions.selectableRawIndexes = selectableRawIndexes;
   selectionOptions.rangeSelectableRawIndexes = rangeSelectableRawIndexes;
   root.dataset.selectableRawIndexes = selectableRawIndexes.join(",");
   root.dataset.rangeSelectableRawIndexes = rangeSelectableRawIndexes.join(",");
 
+  const stopListening = listenForSelectPanelClose(doc, selectionOptions);
   return {
     root,
     cleanup: () => {
+      if (disposed) return;
+      disposed = true;
+      stopListening();
       safeReaderOverlayCleanup(() => observer.disconnect());
     },
   };
@@ -145,6 +179,11 @@ export function createBoxElement(
   element.className = "mineru-copy-box";
   element.dataset.rawIndex = String(box.rawIndex);
   element.dataset.mineruBoxType = box.type;
+  element.setAttribute("role", "group");
+  element.setAttribute(
+    "aria-label",
+    `${formatBoxTypeLabel(box.type)} ${getBoxIndexLabel(box)}`,
+  );
   Object.assign(element.style, computeBoxStyle(box));
   setBoxSelectedClass(
     element,
@@ -152,7 +191,7 @@ export function createBoxElement(
   );
   element.addEventListener("mousedown", (event) => {
     const mouseEvent = event as MouseEvent;
-    if (!mouseEvent.shiftKey && !mouseEvent.ctrlKey) {
+    if (!hasSelectionModifier(mouseEvent) || mouseEvent.button > 0) {
       return;
     }
 
@@ -161,27 +200,17 @@ export function createBoxElement(
   });
   element.addEventListener("click", (event) => {
     const mouseEvent = event as MouseEvent;
-    if (!mouseEvent.shiftKey && !mouseEvent.ctrlKey) {
+    if (!hasSelectionModifier(mouseEvent) || mouseEvent.button > 0) {
       return;
     }
 
     mouseEvent.preventDefault();
     mouseEvent.stopPropagation();
-    const selectedRawIndexes = selectionOptions.selectedRawIndexes;
-    if (!selectedRawIndexes) {
-      return;
-    }
-
-    if (mouseEvent.shiftKey) {
-      selectBoxRange(box.rawIndex, selectionOptions);
-    } else if (selectedRawIndexes.has(box.rawIndex)) {
-      selectedRawIndexes.delete(box.rawIndex);
-    } else {
-      selectedRawIndexes.add(box.rawIndex);
-    }
-    selectionOptions.setSelectionAnchorRawIndex?.(box.rawIndex);
-    setBoxSelectedClass(element, selectedRawIndexes.has(box.rawIndex));
-    selectionOptions.onSelectionChange?.();
+    applyReaderOverlayBoxSelectionFromElement(
+      element,
+      mouseEvent.shiftKey,
+      selectionOptions,
+    );
   });
   element.append(
     createBoxLabel(doc, box),
@@ -277,11 +306,13 @@ export function createBoxActions(
     updateBoxActionPlacement(doc, actions);
   });
   actions.addEventListener("mouseleave", () => {
-    if (!isSelectPanelOpen(actions)) {
+    if (
+      !isSelectPanelOpen(actions) &&
+      !hasClassName(actions, "mineru-copy-formula-menu-open")
+    ) {
       setBoxActionsActive(actions, false);
     }
   });
-  ensureSelectPanelCloseHandlers(doc, selectionOptions);
   return actions;
 }
 
@@ -297,13 +328,66 @@ function bindCopyMenuActiveState(
     return;
   }
 
-  copyControl.addEventListener("mouseenter", () => {
-    setFormulaMenuActive(doc, actions, selectionOptions, true);
-    updateBoxActionPlacement(doc, actions);
-  });
+  const trigger = copyControl.querySelectorAll(
+    ".mineru-copy-toolbar-button",
+  )[0] as HTMLButtonElement;
+  const menu = copyControl.querySelectorAll(
+    ".mineru-copy-menu",
+  )[0] as HTMLElement;
+  const items = Array.from(
+    menu.querySelectorAll(".mineru-copy-menu-item"),
+  ) as HTMLButtonElement[];
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", menu.title);
+  let open = false;
+  const display = (value: boolean) => {
+    if (open === value) return;
+    open = value;
+    trigger.setAttribute("aria-expanded", String(open));
+    setFormulaMenuActive(doc, actions, selectionOptions, open);
+    if (open) updateBoxActionPlacement(doc, actions);
+  };
+  const focusItem = (index: number) => {
+    display(true);
+    items[(index + items.length) % items.length]?.focus();
+  };
+  copyControl.addEventListener("mouseenter", () => display(true));
   copyControl.addEventListener("mouseleave", () => {
-    setFormulaMenuActive(doc, actions, selectionOptions, false);
+    if (!menu.contains(doc.activeElement)) display(false);
   });
+  copyControl.addEventListener("focusout", (event: Event) => {
+    if (
+      !copyControl.contains((event as FocusEvent).relatedTarget as Node | null)
+    )
+      display(false);
+  });
+  trigger.addEventListener("click", () => {
+    if (isTableBox(box) || getFormulaCopyAction() === "menu") focusItem(0);
+  });
+  copyControl.addEventListener("keydown", (event: Event) => {
+    const key = (event as KeyboardEvent).key;
+    const current = items.indexOf(event.target as HTMLButtonElement);
+    if (key === "Escape" && open) {
+      display(false);
+      trigger.focus();
+    } else if (key === "ArrowDown" || key === "Home") {
+      focusItem(key === "Home" ? 0 : current + 1);
+    } else if (key === "ArrowUp" || key === "End") {
+      focusItem(key === "End" || current < 0 ? -1 : current - 1);
+    } else return;
+    stopOverlayActionEvent(event);
+  });
+  for (const item of items) {
+    item.setAttribute("role", "menuitem");
+    item.tabIndex = -1;
+    item.addEventListener("click", () => {
+      const keyboard = doc.activeElement === item;
+      display(false);
+      if (keyboard) trigger.focus();
+    });
+  }
 }
 
 interface ToolbarButtonOptions {
@@ -357,7 +441,10 @@ function createToolbarCopyControl(
     action: "copy",
     className: "mineru-copy-toolbar-button-copy",
     label,
-    onClick: () => {},
+    onClick: () => {
+      const action = getFormulaCopyAction();
+      if (action !== "menu") copyText(formatFormulaBoxForCopy(box, action));
+    },
   });
   const menu = doc.createElement("div");
   menu.className = "mineru-copy-formula-menu mineru-copy-menu";
@@ -834,30 +921,26 @@ function findAncestorWithClass(
   return null;
 }
 
-function ensureSelectPanelCloseHandlers(
+/** Each root owns its handlers, including a split view's second document. */
+function listenForSelectPanelClose(
   doc: Document,
   selectionOptions: ReaderOverlaySelectionOptions,
-): void {
-  selectPanelOptionsByDoc.set(doc, selectionOptions);
-  if (selectPanelCloseHandlerDocs.has(doc)) {
-    return;
-  }
-  selectPanelCloseHandlerDocs.add(doc);
-
-  doc.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key === "Escape") {
-      closeOpenSelectPanels(doc, selectPanelOptionsByDoc.get(doc));
-    }
-  });
-  doc.addEventListener(
-    "mousedown",
-    (event) => {
-      if (!isInsideActions(event.target)) {
-        closeOpenSelectPanels(doc, selectPanelOptionsByDoc.get(doc));
-      }
-    },
-    true,
-  );
+): () => void {
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") closeOpenSelectPanels(doc, selectionOptions);
+  };
+  const onMouse = (event: MouseEvent) => {
+    if (!isInsideActions(event.target))
+      closeOpenSelectPanels(doc, selectionOptions);
+  };
+  doc.addEventListener("keydown", onKey);
+  doc.addEventListener("mousedown", onMouse, true);
+  return () => {
+    safeReaderOverlayCleanup(() => doc.removeEventListener("keydown", onKey));
+    safeReaderOverlayCleanup(() =>
+      doc.removeEventListener("mousedown", onMouse, true),
+    );
+  };
 }
 
 /** Determines whether the current box belongs to a formula category. */

@@ -1,5 +1,6 @@
 import { assert } from "chai";
 import {
+  createTaskResume,
   readChunkResult,
   serializeChunkValue,
   writeChunkResult,
@@ -18,6 +19,29 @@ describe("parseResume chunk cache", function () {
 
   afterEach(async function () {
     await IOUtils.remove(dir, { recursive: true, ignoreAbsent: true });
+  });
+
+  it("upgrades old negative page counts without losing paid task IDs", function () {
+    const create = (existing?: ReturnType<typeof createTaskResume>) =>
+      createTaskResume(
+        existing,
+        "online",
+        "precise",
+        "",
+        "a.pdf",
+        1,
+        -1,
+        200,
+        1,
+      );
+    const legacy = create();
+    legacy.pageCount = -1;
+    legacy.chunks[0].endPage = -1;
+    legacy.chunks[0].taskID = "paid";
+    const upgraded = create(legacy);
+    assert.equal(upgraded.pageCount, 0);
+    assert.isUndefined(upgraded.chunks[0].endPage);
+    assert.equal(upgraded.chunks[0].taskID, "paid");
   });
 
   it("keeps image bytes out of the cache JSON and restores them", async function () {

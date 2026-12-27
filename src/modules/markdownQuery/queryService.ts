@@ -1,3 +1,4 @@
+import { collectionPaths } from "./collections";
 import { resolveAttachment } from "./attachmentResolver";
 import { stripInlineDataImages } from "../inlineImages";
 import {
@@ -170,6 +171,8 @@ export interface MarkdownQueryService {
      * that authenticate: the REST API does not disclose the data folder.
      */
     includeFilePath?: boolean;
+    /** Defaults to true for the REST API. Plain-text readers can skip export. */
+    includeBibTeX?: boolean;
   }): Promise<unknown>;
   triggerParse(input: {
     libraryID: number;
@@ -282,6 +285,7 @@ export function createMarkdownQueryService(deps: {
       ) {
         const rawCols = (Zotero as any).Collections.getByLibrary(
           input.libraryID,
+          true,
         );
         let collections: CollectionSummary[] = rawCols.map((col: any) => ({
           id: Number(col.id),
@@ -487,7 +491,7 @@ export function createMarkdownQueryService(deps: {
         input.itemType?.trim() ||
         input.since?.trim() ||
         input.year?.trim() ||
-        input.hasPdf ||
+        input.hasPdf !== undefined ||
         input.parsedOnly ||
         input.limit !== undefined ||
         input.sortBy,
@@ -505,11 +509,14 @@ export function createMarkdownQueryService(deps: {
         item: ZoteroItemLike,
       ): Promise<SearchCandidate> => ({
         item: summarizeItem(item),
-        attachments: item.isRegularItem()
-          ? await summarizeAttachments(item, deps.items, deps.storage)
-          : item.isPDFAttachment()
-            ? [await summarizeAttachment(item, deps.storage)]
-            : [],
+        attachments:
+          input.hasPdf === false
+            ? []
+            : item.isRegularItem()
+              ? await summarizeAttachments(item, deps.items, deps.storage)
+              : item.isPDFAttachment()
+                ? [await summarizeAttachment(item, deps.storage)]
+                : [],
       });
 
       if (!input.parsedOnly) {
@@ -609,16 +616,18 @@ export function createMarkdownQueryService(deps: {
           });
       }
 
-      try {
-        const bibtex = await readCachedBibTeX(
-          resolved.item,
-          deps.exportBibTeX ?? exportZoteroItemBibTeX,
-        );
-        if (bibtex) {
-          (base as any).bibtex = bibtex;
+      if (input.includeBibTeX !== false) {
+        try {
+          const bibtex = await readCachedBibTeX(
+            resolved.item,
+            deps.exportBibTeX ?? exportZoteroItemBibTeX,
+          );
+          if (bibtex) {
+            (base as any).bibtex = bibtex;
+          }
+        } catch (e) {
+          // Citations are optional when translation is unavailable.
         }
-      } catch (e) {
-        // ignore error
       }
       const granularity = input.granularity ?? "full";
 
@@ -688,21 +697,24 @@ async function resolveCollectionMeta(
   ) => Promise<CollectionSummary[]> | CollectionSummary[],
 ): Promise<{ key: string; name: string } | undefined> {
   try {
-    let list: Array<{ key?: unknown; name?: unknown }> = [];
+    let list: CollectionSummary[] = [];
     if (getCollections) {
       list = await getCollections(libraryID);
     } else if (
       typeof Zotero !== "undefined" &&
       (Zotero as any).Collections?.getByLibrary
     ) {
-      list = (Zotero as any).Collections.getByLibrary(libraryID) ?? [];
+      list = (Zotero as any).Collections.getByLibrary(libraryID, true) ?? [];
     }
     const target = collectionParam.trim().toLowerCase();
-    const match = list.find(
-      (col) =>
-        String(col.key ?? "").toLowerCase() === target ||
-        String(col.name ?? "").toLowerCase() === target,
-    );
+    const pathOf = collectionPaths(list);
+    const match =
+      list.find((col) => col.key.toLowerCase() === target) ??
+      list.find(
+        (col) =>
+          col.name.toLowerCase() === target ||
+          pathOf(col).toLowerCase() === target,
+      );
     if (match && match.key && match.name) {
       return { key: String(match.key), name: String(match.name) };
     }

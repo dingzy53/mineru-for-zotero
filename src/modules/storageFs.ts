@@ -41,6 +41,22 @@ export async function readText(path: string): Promise<string> {
     : new TextDecoder().decode(value as BufferSource);
 }
 
+/** Usually enough for a readiness check, even for multi-megabyte papers. */
+export async function hasNonblankText(path: string): Promise<boolean> {
+  if (hasIOUtils()) {
+    const limit = 4096;
+    const bytes = await IOUtils.read(toNativePath(path), { maxBytes: limit });
+    // A split Unicode space at the end of the sample must not become U+FFFD.
+    const sample = new TextDecoder().decode(bytes, {
+      stream: bytes.length === limit,
+    });
+    if (sample.trim()) return true;
+    if (bytes.length < limit) return false;
+  }
+  // Preserve the previous semantics for files with long blank prefixes.
+  return Boolean((await readText(path)).trim());
+}
+
 export async function writeText(path: string, value: string): Promise<void> {
   await makeDir(dirname(path));
   if (hasIOUtils()) {
@@ -145,13 +161,19 @@ export async function readDir(path: string): Promise<string[]> {
     return children.map((child) => basename(child));
   }
 
+  return readDirectoryEntries(
+    new OS.File.DirectoryIterator(toNativePath(path)),
+  );
+}
+
+/** Match IOUtils.getChildren: include regular files and subdirectories. */
+export async function readDirectoryEntries(
+  iterator: Pick<DirectoryIterator, "forEach" | "close">,
+): Promise<string[]> {
   const names: string[] = [];
-  const iterator = new OS.File.DirectoryIterator(toNativePath(path));
   try {
     await iterator.forEach((entry: OS.File.Entry) => {
-      if (entry.isDir) {
-        names.push(entry.name);
-      }
+      names.push(entry.name);
     });
   } finally {
     iterator.close();

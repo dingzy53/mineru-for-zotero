@@ -1,3 +1,4 @@
+import { safeReaderOverlayCleanup } from "./diagnostics";
 import { removeReaderOverlayRoot } from "./render";
 import type {
   OverlayMode,
@@ -148,7 +149,7 @@ export function cleanupReaderOverlayRoot(state: ReaderOverlayState): void {
   const hadPositioningByWindow = state.cleanupPositioningByWindow.size > 0;
   const hadRootsByWindow = state.rootsByWindow.size > 0;
   for (const cleanup of state.cleanupPositioningByWindow.values()) {
-    cleanup();
+    safeReaderOverlayCleanup(cleanup);
   }
   state.cleanupPositioningByWindow.clear();
   for (const root of state.rootsByWindow.values()) {
@@ -156,7 +157,8 @@ export function cleanupReaderOverlayRoot(state: ReaderOverlayState): void {
   }
   state.rootsByWindow.clear();
   if (!hadPositioningByWindow) {
-    state.cleanupPositioning?.();
+    if (state.cleanupPositioning)
+      safeReaderOverlayCleanup(state.cleanupPositioning);
   }
   state.cleanupPositioning = null;
   if (!hadRootsByWindow) {

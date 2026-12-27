@@ -1,11 +1,15 @@
 import { config } from "../../package.json";
 import {
-  getApiKey,
+  getLocalApiKey,
+  setLocalApiKey,
   getLocalApiBaseURL,
   getMarkdownApiEnabled,
   getMcpEnabled,
   getMcpToken,
   getSaveImages,
+  getFormulaCopyAction,
+  setFormulaCopyAction,
+  type FormulaCopyAction,
   getLocalApiTimeoutMinutes,
   getOnlineApiTimeoutMinutes,
   getParseTier,
@@ -213,7 +217,7 @@ export interface LocalApiTestDeps {
 
 const defaultLocalApiTestDeps: LocalApiTestDeps = {
   probe: (baseURL, apiKey) => probeLocalMinerU(baseURL, apiKey),
-  apiKey: getApiKey,
+  apiKey: getLocalApiKey,
 };
 
 /**
@@ -293,12 +297,24 @@ export function registerPreferenceValueSync(document: Document): void {
     `zotero-prefpane-${config.addonRef}-api-key`,
     setApiKey,
   );
+  registerTextPreferenceSync(
+    document,
+    `zotero-prefpane-${config.addonRef}-local-api-key`,
+    setLocalApiKey,
+  );
   registerChoicePreferenceSync<ParseSource>(
     document,
     `zotero-prefpane-${config.addonRef}-parse-source`,
     ["online", "local"],
     getParseSource,
     setParseSource,
+  );
+  registerChoicePreferenceSync<FormulaCopyAction>(
+    document,
+    `zotero-prefpane-${config.addonRef}-formula-copy-action`,
+    ["menu", "with-dollar", "without-dollar"],
+    getFormulaCopyAction,
+    setFormulaCopyAction,
   );
   registerChoicePreferenceSync<ParseTier>(
     document,

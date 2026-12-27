@@ -1,3 +1,4 @@
+import { mapInBatches } from "../utils/concurrency";
 import type {
   AttachmentRef,
   LiteParseManifest,
@@ -5,7 +6,8 @@ import type {
   NormalizedBox,
   ParseManifest,
 } from "./domain";
-import { BOX_NORMALIZER_VERSION, normalizeMinerUBoxes } from "./boxNormalizer";
+import { BOX_NORMALIZER_VERSION } from "./boxNormalizer";
+import { normalizeStoredBoxes } from "./parseMerge";
 import {
   bytesToBase64,
   extractInlineImages,
@@ -13,6 +15,7 @@ import {
 } from "./inlineImages";
 import {
   computeDirSize,
+  hasNonblankText,
   exists,
   joinPath,
   makeDir,
@@ -66,6 +69,7 @@ export interface StorageAdapter {
     markdown: string;
     boxes: NormalizedBox[];
     images?: MinerUImageFile[];
+    chunkPageCounts?: number[];
   }): Promise<void>;
   writeFailedResult(input: {
     attachment: AttachmentRef;
@@ -121,7 +125,7 @@ export function createStorage(rootDir: string): StorageAdapter {
     },
 
     async hasLiteResult(ref) {
-      return hasReadyLiteResult(fsRoot, ref);
+      return hasReadyLiteResultInDir(getAttachmentDir(fsRoot, ref));
     },
 
     async readParseStatus(ref) {
@@ -138,21 +142,18 @@ export function createStorage(rootDir: string): StorageAdapter {
         return statuses;
       }
 
-      const children = await readDir(attachmentsDir);
-      for (const child of children) {
-        if (isTransientResultDir(child)) {
-          continue;
-        }
-        if (!isAttachmentResultDirName(child)) {
-          continue;
-        }
+      const children = (await readDir(attachmentsDir)).filter(
+        (child) =>
+          !isTransientResultDir(child) && isAttachmentResultDirName(child),
+      );
+      await mapInBatches(children, 8, async (child) => {
         const status = await readParseStatusFromAttachmentDir(
           joinPath(attachmentsDir, child),
         );
         if (status.preciseReady || status.liteReady) {
           statuses.set(child, status);
         }
-      }
+      });
       // readdir order varies by filesystem; sort by directory name for stable output.
       return new Map(
         [...statuses.entries()].sort(([a], [b]) =>
@@ -200,11 +201,14 @@ export function createStorage(rootDir: string): StorageAdapter {
       // Boxes from an older normalizer: refresh them from the raw result once
       // and stamp the manifest, instead of re-reading and re-normalizing the
       // (possibly tens of MB) raw result on every read.
-      const refreshed = await repairDuplicateRawIndexes(
-        dir,
-        await refreshStaleBoxes(dir, boxes as NormalizedBox[]),
-      );
+      const refreshed = await refreshStaleBoxes(dir, manifest.chunkPageCounts);
+      if (!refreshed) {
+        // Sync may restore the raw file later. Do not stamp cached boxes as
+        // current until a refresh actually reaches disk.
+        return repairDuplicateRawIndexes(dir, boxes as NormalizedBox[]);
+      }
       try {
+        await writeJson(joinPath(dir, BOXES_FILE), refreshed);
         await writeJson(joinPath(dir, MANIFEST_FILE), {
           ...manifest,
           boxesVersion: BOX_NORMALIZER_VERSION,
@@ -241,6 +245,7 @@ export function createStorage(rootDir: string): StorageAdapter {
         mineruTaskID: input.mineruTaskID,
         resultVersion: 1,
         status: "ready",
+        chunkPageCounts: input.chunkPageCounts,
         boxesVersion: BOX_NORMALIZER_VERSION,
       };
 
@@ -356,9 +361,7 @@ export function createStorage(rootDir: string): StorageAdapter {
         if (await hasReadyPreciseResultInDir(dir)) {
           await readReadyMarkdown(fsRoot, ref);
         }
-        if (await hasReadyLiteResultInDir(dir)) {
-          await readReadyLiteMarkdown(fsRoot, ref);
-        }
+        await readReadyLiteMarkdown(fsRoot, ref);
       } catch {
         // A broken result folder is reported elsewhere; nothing to migrate.
       }
@@ -530,18 +533,6 @@ async function hasReadyPreciseResult(
   return hasReadyPreciseResultInDir(getAttachmentDir(root, ref));
 }
 
-async function hasReadyLiteResult(
-  root: string,
-  ref: AttachmentKeyRef,
-): Promise<boolean> {
-  try {
-    await readReadyLiteMarkdown(root, ref);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function readParseStatusFromDir(
   root: string,
   ref: AttachmentKeyRef,
@@ -567,16 +558,23 @@ async function hasReadyPreciseResultInDir(dir: string): Promise<boolean> {
   }
 }
 
-async function hasReadyLiteResultInDir(dir: string): Promise<boolean> {
+async function hasReadyLiteManifest(dir: string): Promise<boolean> {
   try {
     const manifest = (await readJson(
       joinPath(dir, LITE_MANIFEST_FILE),
     )) as Partial<LiteParseManifest>;
-    if (manifest.status !== "ready" || manifest.mode !== "lite") {
-      return false;
-    }
-    const markdown = await readText(joinPath(dir, LITE_CONTENT_FILE));
-    return Boolean(markdown.trim());
+    return manifest.status === "ready" && manifest.mode === "lite";
+  } catch {
+    return false;
+  }
+}
+
+async function hasReadyLiteResultInDir(dir: string): Promise<boolean> {
+  try {
+    return (
+      (await hasReadyLiteManifest(dir)) &&
+      (await hasNonblankText(joinPath(dir, LITE_CONTENT_FILE)))
+    );
   } catch {
     return false;
   }
@@ -587,10 +585,11 @@ async function readReadyLiteMarkdown(
   ref: AttachmentKeyRef,
 ): Promise<string> {
   const dir = getAttachmentDir(root, ref);
-  if (!(await hasReadyLiteResultInDir(dir))) {
+  if (!(await hasReadyLiteManifest(dir))) {
     throw new Error("MinerU lite result is not ready");
   }
   const raw = await readText(joinPath(dir, LITE_CONTENT_FILE));
+  if (!raw.trim()) throw new Error("MinerU lite result is not ready");
   if (!/data:image\//i.test(raw)) {
     return raw;
   }
@@ -611,9 +610,12 @@ async function readImageDataURLFromDir(
   if (!relativePath) {
     return null;
   }
-  const imagePath = joinPath(dir, IMAGES_DIR, relativePath);
+  let imagePath = joinPath(dir, IMAGES_DIR, relativePath);
   if (!(await exists(imagePath))) {
-    return null;
+    // Previous merged results wrote the images/ prefix twice.
+    if (!/^part\d+_/.test(relativePath)) return null;
+    imagePath = joinPath(dir, IMAGES_DIR, IMAGES_DIR, relativePath);
+    if (!(await exists(imagePath))) return null;
   }
   const bytes = await readBytes(imagePath);
   return `data:${getImageMimeType(relativePath)};base64,${bytesToBase64(bytes)}`;
@@ -690,26 +692,15 @@ async function validateReadyDir(dir: string): Promise<void> {
 
 async function refreshStaleBoxes(
   dir: string,
-  boxes: NormalizedBox[],
-): Promise<NormalizedBox[]> {
-  let rawResult: unknown;
+  chunkPageCounts?: number[],
+): Promise<NormalizedBox[] | null> {
   try {
-    rawResult = await readJson(joinPath(dir, RAW_RESULT_FILE));
+    const raw = await readJson(joinPath(dir, RAW_RESULT_FILE));
+    const refreshed = normalizeStoredBoxes(raw, chunkPageCounts);
+    return refreshed.length ? refreshed : null;
   } catch {
-    return boxes;
+    return null;
   }
-
-  const refreshed = normalizeMinerUBoxes(rawResult);
-  if (refreshed.length === 0) {
-    return boxes;
-  }
-
-  if (JSON.stringify(boxes) === JSON.stringify(refreshed)) {
-    return boxes;
-  }
-
-  await writeJson(joinPath(dir, BOXES_FILE), refreshed);
-  return refreshed;
 }
 
 /**
@@ -764,7 +755,8 @@ async function readJson(path: string): Promise<unknown> {
 }
 
 async function writeJson(path: string, value: unknown): Promise<void> {
-  await writeText(path, `${JSON.stringify(value, null, 2)}\n`);
+  const compact = path.endsWith(RAW_RESULT_FILE) || path.endsWith(BOXES_FILE);
+  await writeText(path, `${JSON.stringify(value, null, compact ? 0 : 2)}\n`);
 }
 
 async function writeImages(

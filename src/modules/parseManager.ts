@@ -1,3 +1,4 @@
+import { STATUS_TAGS, type StatusTag } from "./statusTags";
 import type { AttachmentRef } from "./domain";
 import type { FluentMessageId } from "../../typings/i10n";
 import { config } from "../../package.json";
@@ -32,6 +33,7 @@ import { createStorage, type StorageAdapter } from "./storage";
 import { getString } from "../utils/locale";
 import {
   getApiKey,
+  getLocalApiKey,
   getLocalApiTimeoutMinutes,
   getOnlineApiTimeoutMinutes,
   getLocalApiBaseURL,
@@ -122,7 +124,7 @@ export function clearTaskCancelled(taskID: string): void {
  * boundary instead of finishing and overwriting the cancelled state.
  */
 function throwIfCancelled(taskID: string): void {
-  if (isTaskCancelled(taskID)) {
+  if (isTaskAborted(taskID)) {
     throw new MinerUTaskCancelledError();
   }
 }
@@ -131,13 +133,16 @@ function throwIfCancelled(taskID: string): void {
  * Abort predicate for the poll and download loops: true once the user
  * cancelled the task, either through this session or through the task record.
  */
-function isTaskAborted(attachment: Zotero.Item): boolean {
-  const id = String(attachment.id);
-  return isTaskCancelled(id) || taskStore.getTask(id)?.status === "cancelled";
+function isTaskAborted(id: string): boolean {
+  // The task is registered before these checks. A missing record means
+  // history was cleared while an asynchronous operation was finishing.
+  const task = taskStore.getTask(id);
+  return !task || isTaskCancelled(id) || task.status === "cancelled";
 }
 
 export interface ParseManagerDependencies {
   getApiKey: () => string;
+  getLocalApiKey?: () => string;
   getParseSource?: () => ParseSource;
   getParseTier?: () => ParseTier;
   getLocalApiBaseURL?: () => string;
@@ -280,7 +285,7 @@ async function parseAttachmentsWithDependencies(
 
   const source = getCurrentParseSource(dependencies);
   const mode: ParseMode = "precise";
-  const apiKey = dependencies.getApiKey().trim();
+  const apiKey = getServerApiKey(dependencies, source);
   if (requiresApiKey(source) && !apiKey) {
     dependencies.showMessage("parse-error-missing-api-key");
     return;
@@ -492,16 +497,6 @@ async function defaultGetFileSize(
   const stat = await IOUtils.stat(filePath);
   return stat.size ?? 0;
 }
-
-/** MinerU status tags written to parsed attachments. */
-const STATUS_TAGS = {
-  processing: "MinerU: Processing ⏳",
-  precise: "MinerU: Precise ✅",
-  lite: "MinerU: Lite ✅",
-  failed: "MinerU: Failed ❌",
-} as const;
-
-type StatusTag = keyof typeof STATUS_TAGS;
 
 /**
  * Change the MinerU status tags of an attachment.
@@ -744,7 +739,7 @@ async function runParseAttachment(
 
   const source = getCurrentParseSource(dependencies);
   const mode: ParseMode = "precise";
-  const apiKey = dependencies.getApiKey().trim();
+  const apiKey = getServerApiKey(dependencies, source);
   const localApiBaseURL = dependencies.getLocalApiBaseURL?.() ?? "";
   if (requiresApiKey(source) && !apiKey) {
     await failPendingTask(
@@ -797,22 +792,24 @@ async function runParseAttachment(
     existingTask.resume.pdfMtime === attachmentRef.mtime &&
     (source !== "local" ||
       existingTask.resume.localApiBaseURL === localApiBaseURL);
-  const task: TaskRecord = canResume
-    ? {
-        ...existingTask!,
-        status: "running",
-        error: undefined,
-        detail: "Resuming saved MinerU task...",
-      }
-    : {
-        id: String(attachment.id),
-        attachment: attachmentRef,
-        title: attachmentTitle as string,
-        status: "running",
-        progress: 0,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
+  if (isTaskCancelled(attachmentTaskID)) return;
+  const task: TaskRecord =
+    canResume && existingTask
+      ? {
+          ...existingTask,
+          status: "running",
+          error: undefined,
+          detail: "Resuming saved MinerU task...",
+        }
+      : {
+          id: String(attachment.id),
+          attachment: attachmentRef,
+          title: attachmentTitle as string,
+          status: "running",
+          progress: 0,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
 
   // Register in TaskStore before any remote request. Resume metadata is added
   // after page counting and then persisted before the first chunk submission.
@@ -828,9 +825,19 @@ async function runParseAttachment(
     parseColumnRunning = true;
     phase = "submit";
 
-    const pageCount = dependencies.getPdfPageCount
+    const measuredPages = dependencies.getPdfPageCount
       ? await dependencies.getPdfPageCount(filePath)
       : await getPdfPageCount(filePath);
+    throwIfCancelled(attachmentTaskID);
+    // An unchanged document can still have a usable saved page count if
+    // pdf.js is temporarily unavailable. Never send an invented page range.
+    const knownPages = (n: number) =>
+      Number.isSafeInteger(n) && n > 0 ? n : 0;
+    const pageCount =
+      knownPages(measuredPages) || knownPages(task.resume?.pageCount ?? 0);
+    const pageLabel = pageCount
+      ? ` (${pageCount} ${pageCount === 1 ? "page" : "pages"})`
+      : "";
     const CHUNK_SIZE = CHUNK_PAGE_LIMIT;
     const chunks = Math.max(1, Math.ceil(pageCount / CHUNK_SIZE));
     const resume = createTaskResume(
@@ -852,7 +859,7 @@ async function runParseAttachment(
       detail:
         chunks > 1
           ? `[Auto-Split] Prepared ${chunks} parts (maximum ${CHUNK_SIZE} pages each)`
-          : `Uploading full document (${pageCount} pages)...`,
+          : `Uploading full document${pageLabel}...`,
     });
     const results: any[] = new Array(chunks);
     const taskIDs: string[] = new Array(chunks);
@@ -869,6 +876,7 @@ async function runParseAttachment(
       throwIfCancelled(attachmentTaskID);
       const chunk = resume.chunks[i];
       const { startPage, endPage } = chunk;
+      const previousCache = chunk.resultPath;
       const cachePath = chunk.resultPath
         ? toNativePath(chunk.resultPath)
         : joinNativePath(
@@ -877,7 +885,10 @@ async function runParseAttachment(
           );
       chunk.resultPath = cachePath;
 
-      const cached = await readChunkResult(cachePath);
+      // Only reuse a file belonging to this exact saved range.
+      const cached = previousCache
+        ? await readChunkResult(cachePath)
+        : undefined;
       if (cached) {
         results[i] = cached;
         taskIDs[i] = chunk.taskID ?? "";
@@ -890,7 +901,7 @@ async function runParseAttachment(
         String(attachment.id),
         split
           ? `[Auto-Split] Processing part ${i + 1}/${chunks} (Pages ${startPage}-${endPage})`
-          : `Uploading full document (${pageCount} pages)...`,
+          : `Uploading full document${pageLabel}...`,
       );
 
       const submit = async (): Promise<void> => {
@@ -925,7 +936,7 @@ async function runParseAttachment(
           taskID,
           dependencies.delay,
           getPollTimeoutMs(source, dependencies),
-          () => isTaskAborted(attachment),
+          () => isTaskAborted(attachmentTaskID),
           source,
           dependencies.log,
           async (attempt, waitMs) =>
@@ -957,7 +968,7 @@ async function runParseAttachment(
                 seconds: String(Math.ceil(waitMs / 1000)),
               }),
             ),
-          () => isTaskAborted(attachment),
+          () => isTaskAborted(attachmentTaskID),
         );
       };
 
@@ -987,7 +998,7 @@ async function runParseAttachment(
         if (!split) {
           await updateTaskDetail(
             String(attachment.id),
-            `Waiting for MinerU to parse (${pageCount} pages)...`,
+            `Waiting for MinerU to parse${pageLabel}...`,
           );
         }
         try {
@@ -1027,7 +1038,9 @@ async function runParseAttachment(
         }
         throw error;
       }
-      res._chunkPageCount = split ? endPage - startPage + 1 : pageCount;
+      throwIfCancelled(attachmentTaskID);
+      res._chunkPageCount =
+        split && endPage !== undefined ? endPage - startPage + 1 : pageCount;
 
       // The cache is written before the chunk is marked succeeded. If the
       // process fails later, this chunk can be skipped safely on resume.
@@ -1050,10 +1063,8 @@ async function runParseAttachment(
       );
     }
 
-    await taskStore.upsertTask({
-      ...taskStore.getTask(String(attachment.id))!,
-      detail: undefined,
-    });
+    throwIfCancelled(attachmentTaskID);
+    await updateTaskDetail(attachmentTaskID, undefined);
     const mergeMode: ParseMode = results.every(
       (entry) => entry && entry.rawResult != null,
     )
@@ -1165,6 +1176,7 @@ async function runParseAttachment(
         ? result.markdown
         : stripInlineDataImages(result.markdown),
       boxes,
+      chunkPageCounts: result.chunkPageCounts,
       images: saveImages ? result.images : undefined,
     });
     await cleanupTaskResume(String(attachment.id), resume);
@@ -1491,6 +1503,7 @@ export function isMinerUGeneratedAttachment(item: Zotero.Item): boolean {
 function createDefaultDependencies(): ParseManagerDependencies {
   return {
     getApiKey,
+    getLocalApiKey,
     getParseSource,
     getParseTier,
     getLocalApiBaseURL,
@@ -1568,6 +1581,17 @@ function getPollTimeoutMs(
       ? (dependencies.getLocalApiTimeoutMinutes?.() ?? 30)
       : (dependencies.getOnlineApiTimeoutMinutes?.() ?? 6);
   return minutes * 60 * 1000;
+}
+
+function getServerApiKey(
+  deps: ParseManagerDependencies,
+  source: ParseSource,
+): string {
+  // Local parsing also supports servers with no authentication. Never use the
+  // cloud token as a fallback when the local setting is blank.
+  return source === "local"
+    ? (deps.getLocalApiKey?.().trim() ?? "")
+    : deps.getApiKey().trim();
 }
 
 function requiresApiKey(source: ParseSource): boolean {

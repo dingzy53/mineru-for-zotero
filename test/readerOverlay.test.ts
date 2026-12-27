@@ -1,3 +1,4 @@
+import { getFormulaCopyAction, setFormulaCopyAction } from "../src/utils/prefs";
 import { assert } from "chai";
 import {
   applyReaderOverlayMode,
@@ -803,6 +804,67 @@ describe("readerOverlay", function () {
     }
   });
 
+  it("finds a table sidecar when the JSON omits image_path", async function () {
+    const copiedImages: string[] = [];
+    const globals = globalThis as typeof globalThis & {
+      ztoolkit?: unknown;
+    };
+    const originalZtoolkit = globals.ztoolkit;
+    globals.ztoolkit = {
+      Clipboard: class {
+        addImage(source: string) {
+          copiedImages.push(source);
+          return this;
+        }
+
+        copy() {}
+      },
+    };
+    const attachment = {
+      id: 1,
+      key: "CROPIMG",
+      libraryID: 1,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    await createStorage(getMinerUStorageRoot()).writeResult({
+      attachment,
+      mineruTaskID: "task-table-image",
+      rawResult: { content_list: [] },
+      markdown: "![table](images/page_0_table_4.png)",
+      boxes: [{ ...createBox(0, "table", ""), cropStem: "page_0_table_4" }],
+      images: [
+        {
+          path: "page_0_table_4.png",
+          bytes: new Uint8Array([137, 80, 78, 71]),
+        },
+      ],
+    });
+
+    try {
+      const doc = createDocumentStub();
+      const { root } = buildReaderOverlayRoot(
+        doc as unknown as Document,
+        [{ ...createBox(0, "table", ""), cropStem: "page_0_table_4" }],
+        "hover",
+        { attachment },
+      );
+      const tableItems = findElementsByClass(
+        root,
+        "mineru-copy-table-menu-item",
+      );
+
+      tableItems[4].dispatch("click", createClickEvent());
+
+      await waitForAsync(() => {
+        assert.deepEqual(copiedImages, ["data:image/png;base64,iVBORw=="]);
+      });
+    } finally {
+      globals.ztoolkit = originalZtoolkit;
+    }
+  });
+
   it("shows a notice when a visual box has no copied image", async function () {
     const notices: string[] = [];
     const globals = globalThis as typeof globalThis & {
@@ -919,6 +981,32 @@ describe("readerOverlay", function () {
     assert.isAbove(textareas[1].rows, textareas[0].rows);
   });
 
+  it("releases panel handlers when a reader is closed and reopened", function () {
+    const doc = createDocumentStub();
+    const events: string[] = [];
+    const build = (id: string) =>
+      buildReaderOverlayRoot(
+        doc,
+        [createBox(0, "text", "A"), createBox(1, "text", "B")],
+        "hover",
+        {
+          onSelectPanelActiveChange: () => events.push(id),
+        },
+      );
+    const first = build("old");
+    doc.dispatch("keydown", createKeyEvent("Escape"));
+    assert.deepEqual(events, ["old"]);
+    first.cleanup();
+    const next = build("new");
+    first.cleanup();
+    doc.dispatch("keydown", createKeyEvent("Escape"));
+    doc.dispatch("mousedown", createClickEvent());
+    next.cleanup();
+    doc.dispatch("keydown", createKeyEvent("Escape"));
+    doc.dispatch("mousedown", createClickEvent());
+    assert.deepEqual(events, ["old", "new", "new"]);
+  });
+
   it("opens one selectable panel and closes it on Escape or outside click", function () {
     const doc = createDocumentStub();
     const { root } = buildReaderOverlayRoot(
@@ -926,7 +1014,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "First"), createBox(1, "text", "Second")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButtons = findElementsByDataAction(root, "select-copy");
     const actions = findElementsByClass(root, "mineru-copy-box-actions");
@@ -999,7 +1087,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "First"), createBox(1, "text", "Second")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButtons = findElementsByDataAction(root, "select-copy");
     const actions = findElementsByClass(root, "mineru-copy-box-actions");
@@ -1058,7 +1146,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "Left edge"), createBox(1, "text", "Right edge")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButtons = findElementsByDataAction(root, "select-copy");
     const actions = findElementsByClass(root, "mineru-copy-box-actions");
@@ -1089,7 +1177,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "Movable edge")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButton = findElementsByDataAction(root, "select-copy")[0];
     const actions = findElementsByClass(root, "mineru-copy-box-actions")[0];
@@ -1124,7 +1212,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "Internal target")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButton = findElementsByDataAction(root, "select-copy")[0];
     const actions = findElementsByClass(root, "mineru-copy-box-actions")[0];
@@ -1144,6 +1232,45 @@ describe("readerOverlay", function () {
 
     doc.dispatch("mousedown", createMouseEvent({ target: doc.body }));
     assert.notInclude(actions.className, "mineru-copy-select-panel-open");
+  });
+
+  it("opens, navigates and dismisses formula and table format menus by keyboard", function () {
+    const doc = createDocumentStub();
+    const { root, cleanup } = buildReaderOverlayRoot(
+      doc,
+      [createBox(0, "formula", "a"), createBox(1, "table", "a")],
+      "all",
+    );
+    const groups = findElementsByClass(
+      root as unknown as FakeElement,
+      "mineru-copy-menu-group",
+    );
+    assert.lengthOf(groups, 2);
+    for (const group of groups) {
+      const trigger = findElementsByDataAction(group, "copy")[0];
+      const items = findElementsByClass(group, "mineru-copy-menu-item");
+      let target = "";
+      trigger.focus = () => {
+        target = "trigger";
+      };
+      items[0].focus = () => {
+        target = "first";
+      };
+      items[items.length - 1].focus = () => {
+        target = "last";
+      };
+      assert.equal(trigger.dataset.ariaHaspopup, "menu");
+      assert.equal(trigger.dataset.ariaExpanded, "false");
+      group.dispatch("keydown", createKeyEvent("ArrowDown"));
+      assert.equal(trigger.dataset.ariaExpanded, "true");
+      assert.equal(target, "first");
+      group.dispatch("keydown", createKeyEvent("End"));
+      assert.equal(target, "last");
+      group.dispatch("keydown", createKeyEvent("Escape"));
+      assert.equal(trigger.dataset.ariaExpanded, "false");
+      assert.equal(target, "trigger");
+    }
+    cleanup();
   });
 
   it("keeps toolbar buttons icon-only while formula menu items stay readable", function () {
@@ -1300,7 +1427,7 @@ describe("readerOverlay", function () {
     );
     assert.match(
       style.textContent,
-      /\.mineru-copy-formula-copy-group:hover\s+\.mineru-copy-formula-menu,\s*\.mineru-copy-formula-menu-open\s+\.mineru-copy-formula-menu\s*\{[^}]*display:\s*flex/s,
+      /\.mineru-copy-formula-menu-open\s+\.mineru-copy-menu\s*\{[^}]*display:\s*flex/s,
     );
     assert.match(
       style.textContent,
@@ -1339,12 +1466,13 @@ describe("readerOverlay", function () {
     const parentDoc = createDocumentStub();
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       getComputedStyle() {
         return {
           getPropertyValue(name: string) {
             const values: Record<string, string> = {
               "--material-toolbar": "rgb(252, 252, 252)",
+              "--color-sidepane": "rgb(22, 24, 26)",
               "--fill-primary": "rgb(32, 32, 32)",
             };
             return values[name] ?? "";
@@ -1375,6 +1503,8 @@ describe("readerOverlay", function () {
       "  --material-toolbar: rgb(252, 252, 252);",
     );
     assert.include(style.textContent, "  --fill-primary: rgb(32, 32, 32);");
+    assert.include(style.textContent, "  --color-sidepane: rgb(22, 24, 26);");
+    assert.notInclude(style.textContent, ":root {");
   });
 
   it("refreshes bridged theme variables when Zotero color mode changes", function () {
@@ -1384,7 +1514,7 @@ describe("readerOverlay", function () {
     let textColor = "rgb(32, 32, 32)";
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       getComputedStyle() {
         return {
           getPropertyValue(name: string) {
@@ -1437,7 +1567,7 @@ describe("readerOverlay", function () {
     let textColor = "rgb(32, 32, 32)";
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       getComputedStyle() {
         return {
           getPropertyValue(name: string) {
@@ -1485,11 +1615,11 @@ describe("readerOverlay", function () {
   it("refreshes overlay theme styles during positioning ticks", function () {
     const doc = createDocumentStub();
     const parentDoc = createDocumentStub();
-    let intervalCallback: (() => void) | null = null;
+    let intervalCallback: (() => void) | undefined;
     let toolbarColor = "rgb(252, 252, 252)";
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       addEventListener() {},
       removeEventListener() {},
       getComputedStyle() {
@@ -1557,6 +1687,27 @@ describe("readerOverlay", function () {
     );
   });
 
+  it("skips window sync during reads and ignores a superseded failure", async function () {
+    const reader = createReader({
+      instanceID: "reader-old-request",
+      attachmentKey: "OLDMISSING",
+      views: [createView("primary")],
+    });
+    const pending = applyReaderOverlayMode(reader, "all");
+    const state = readerOverlay.getReaderOverlayStateForReader(reader);
+    assert.ok(state);
+    assert.isFalse(readerOverlay.readerOverlayNeedsWindowSync(reader));
+    // Change modes before the missing result is reported. The next toolbar
+    // refresh should be able to render the new mode.
+    setReaderOverlayModeForReader(reader, "hover");
+    state.renderRevision++;
+    assert.isTrue(readerOverlay.readerOverlayNeedsWindowSync(reader));
+    await pending;
+    assert.equal(state.mode, "hover");
+    assert.isUndefined(state.pendingRevision);
+    readerOverlay.destroyReaderOverlay(state.key);
+  });
+
   it("turns overlay mode off when boxes cannot be read", async function () {
     const originalGetMainWindow = Zotero.getMainWindow;
     (Zotero as any).getMainWindow = () => ({
@@ -1602,7 +1753,7 @@ describe("readerOverlay", function () {
       attachmentKey: "BODYMOUNT",
       views: [createView("primary")],
     });
-    Object.assign(reader._iframeWindow.document, doc);
+    Object.assign(reader._iframeWindow!.document, doc);
     await createStorage(getMinerUStorageRoot()).writeResult({
       attachment: {
         id: 1,
@@ -1635,7 +1786,7 @@ describe("readerOverlay", function () {
       attachmentKey: "PANELSTATE",
       views: [createView("primary")],
     });
-    Object.assign(reader._iframeWindow.document, doc);
+    Object.assign(reader._iframeWindow!.document, doc);
     await createStorage(getMinerUStorageRoot()).writeResult({
       attachment: {
         id: 1,
@@ -1767,7 +1918,7 @@ describe("readerOverlay", function () {
   });
 
   it("forwards wheel events over overlay boxes to the reader scroll container", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const target = {} as Node;
     const scrollCalls: ScrollToOptions[] = [];
     const root = {
@@ -1835,7 +1986,7 @@ describe("readerOverlay", function () {
   });
 
   it("redispatches wheel events over overlay boxes to the underlying PDF element", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const target = {} as Node;
     const dispatched: WheelEvent[] = [];
     const underlying = {
@@ -1861,12 +2012,12 @@ describe("readerOverlay", function () {
       querySelector(selector: string) {
         return selector === "#viewerContainer" ? scrollContainer : null;
       },
-      elementFromPoint(clientX: number, clientY: number) {
+      elementsFromPoint(clientX: number, clientY: number) {
         assert.equal(clientX, 10);
         assert.equal(clientY, 20);
         assert.notEqual(root.style.display, "none");
-        assert.equal(root.style.pointerEvents, "none");
-        return underlying;
+        assert.isUndefined(root.style.pointerEvents);
+        return [target, root, underlying];
       },
       documentElement: null,
       body: null,
@@ -1932,7 +2083,7 @@ describe("readerOverlay", function () {
   });
 
   it("does not forward a redispatched wheel event recursively", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const target = {} as Node;
     const dispatched: WheelEvent[] = [];
     const underlying = {
@@ -2029,8 +2180,8 @@ describe("readerOverlay", function () {
 
   it("keeps overlay pointer events active across transient blur while a modifier is held", function () {
     const listeners = new Map<string, EventListener[]>();
-    let blurTimeout: TimerHandler | null = null;
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    let blurTimeout: TimerHandler | undefined;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const doc = {
       querySelector() {
         return null;
@@ -2109,7 +2260,7 @@ describe("readerOverlay", function () {
   it("selects a box from reader window capture when modifier keydown is missed", function () {
     const winListeners = new Map<string, EventListener[]>();
     const docListeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const box = createFakeElement();
     box.className = "mineru-copy-box";
     box.dataset.rawIndex = "7";
@@ -2205,6 +2356,33 @@ describe("readerOverlay", function () {
     assert.isTrue(prevented);
     assert.isTrue(stopped);
     assert.isTrue(stoppedImmediate);
+    dispatchWindowEvent(winListeners, "keydown", {
+      metaKey: true,
+      key: "Meta",
+    });
+    assert.include(root.className, "mineru-copy-overlay-modifier-active");
+    const commandClick = {
+      metaKey: true,
+      clientX: 40,
+      clientY: 40,
+      button: 0,
+      preventDefault() {},
+      stopPropagation() {},
+    };
+    dispatchWindowEvent(winListeners, "pointerdown", {
+      ...commandClick,
+      target: box,
+    });
+    assert.deepEqual(
+      [...selectedRawIndexes],
+      [7],
+      "direct box click owns the toggle",
+    );
+    dispatchWindowEvent(winListeners, "pointerdown", {
+      ...commandClick,
+      target: {},
+    });
+    assert.isEmpty(selectedRawIndexes);
   });
 
   it("selects rawIndex ranges from reader window capture on shift pointerdown", function () {
@@ -2284,7 +2462,7 @@ describe("readerOverlay", function () {
   it("enables overlay box pointer events from the parent reader window before pointerdown", function () {
     const childListeners = new Map<string, EventListener[]>();
     const parentListeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const doc = {
       querySelector() {
         return null;
@@ -2341,7 +2519,7 @@ describe("readerOverlay", function () {
         }
       }
     };
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2432,7 +2610,7 @@ describe("readerOverlay", function () {
 
   it("coalesces hover hit testing to the latest mouse position per hover update", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     let rectReads = 0;
     firstBox.className = "mineru-copy-box";
@@ -2541,6 +2719,62 @@ describe("readerOverlay", function () {
     );
   });
 
+  it("rebuilds distant pages with the same selection and ignores late visibility events", function () {
+    const doc = createDocumentStub();
+    let change!: (visible: boolean) => void;
+    let disconnected = false;
+    const selectedRawIndexes = new Set<number>();
+    Object.assign(doc.defaultView!, {
+      IntersectionObserver: class {
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe(target: HTMLElement) {
+          Object.assign(target, {
+            contains: () => false,
+            querySelector: () => null,
+            replaceChildren() {
+              (target as unknown as FakeElement).children.length = 0;
+            },
+          });
+          change = (isIntersecting) =>
+            this.callback(
+              [
+                {
+                  target,
+                  isIntersecting,
+                } as unknown as IntersectionObserverEntry,
+              ],
+              this as unknown as IntersectionObserver,
+            );
+        }
+        disconnect() {
+          disconnected = true;
+        }
+      },
+    });
+    const { root, cleanup } = buildReaderOverlayRoot(
+      doc,
+      [createBox(3, "text", "content")],
+      "all",
+      { selectedRawIndexes },
+    );
+    const boxes = () =>
+      findElementsByClass(root as unknown as FakeElement, "mineru-copy-box");
+    assert.isEmpty(boxes());
+    change(true);
+    boxes()[0].dispatch("click", createClickEvent({ metaKey: true }));
+    change(false);
+    assert.isEmpty(boxes());
+    assert.isTrue(selectedRawIndexes.has(3));
+    change(true);
+    assert.lengthOf(boxes(), 1);
+    assert.include(boxes()[0].className, "mineru-copy-box-selected");
+    change(false);
+    cleanup();
+    assert.isTrue(disconnected);
+    change(true);
+    assert.isEmpty(boxes());
+  });
+
   it("limits normal hover hit testing to the page layer under the pointer", function () {
     const root = createFakeElement();
     const firstLayer = createFakeElement();
@@ -2577,7 +2811,7 @@ describe("readerOverlay", function () {
 
     assert.equal(
       findBoxAtPoint(root as unknown as HTMLElement, 40, 40),
-      firstBox,
+      firstBox as unknown as HTMLElement,
     );
     assert.equal(firstBoxRectReads, 1);
     assert.equal(secondPageRectReads, 0);
@@ -2585,7 +2819,7 @@ describe("readerOverlay", function () {
 
   it("keeps a box hovered while moving through the action gap", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const box = createFakeElement();
     box.className = "mineru-copy-box";
     box.getBoundingClientRect = () =>
@@ -2624,7 +2858,7 @@ describe("readerOverlay", function () {
 
   it("keeps the current box hovered when its actions overlap a later box", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2665,7 +2899,7 @@ describe("readerOverlay", function () {
 
   it("keeps the actions owner hovered when mousemove targets its toolbar over another box", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2708,7 +2942,7 @@ describe("readerOverlay", function () {
 
   it("prioritizes any visible actions rect over a lower box hit", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2750,7 +2984,7 @@ describe("readerOverlay", function () {
 
   it("keeps the active actions owner hovered over a lower box hit", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box mineru-copy-box-actions-active";
     firstBox.getBoundingClientRect = () =>
@@ -2792,7 +3026,7 @@ describe("readerOverlay", function () {
 
   it("keeps the formula box hovered while moving through its dropdown menu", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2838,7 +3072,7 @@ describe("readerOverlay", function () {
 
   it("prioritizes an active formula dropdown over a later hovered box", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box mineru-copy-box-actions-active";
     firstBox.getBoundingClientRect = () =>
@@ -2882,7 +3116,7 @@ describe("readerOverlay", function () {
 
   it("does not hover lower boxes while a formula dropdown is open", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2930,7 +3164,7 @@ describe("readerOverlay", function () {
 
   it("does not hover other boxes while a selectable copy panel is open", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box mineru-copy-box-actions-active";
     firstBox.getBoundingClientRect = () =>
@@ -2992,7 +3226,7 @@ describe("readerOverlay", function () {
 
   it("suppresses hover in roots without an open panel while any selectable copy panel is active", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const box = createFakeElement();
     box.className = "mineru-copy-box";
     box.getBoundingClientRect = () =>
@@ -3034,7 +3268,7 @@ describe("readerOverlay", function () {
     });
 
     try {
-      let wheelListener: ((event: WheelEvent) => void) | null = null;
+      let wheelListener: ((event: WheelEvent) => void) | undefined;
       const target = {} as Node;
       const dispatched: WheelEvent[] = [];
       const underlying = {
@@ -3135,7 +3369,7 @@ describe("readerOverlay", function () {
   });
 
   it("leaves wheel events inside selectable copy panels to the textarea", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const panel = createFakeElement() as unknown as Node;
     const root = {
       contains(node: Node) {
@@ -3318,7 +3552,7 @@ describe("readerOverlay", function () {
     assert.equal(getReaderSelectedBoxCount(reader), 2);
   });
 
-  it("does not copy when the formula copy trigger itself is clicked", function () {
+  it("copies directly from the formula button only when enabled", function () {
     const copied: string[] = [];
     const globals = globalThis as typeof globalThis & { ztoolkit?: unknown };
     const originalZtoolkit = globals.ztoolkit;
@@ -3333,7 +3567,9 @@ describe("readerOverlay", function () {
       },
     };
 
+    const previous = getFormulaCopyAction();
     try {
+      setFormulaCopyAction("menu");
       const doc = createDocumentStub();
       const { root } = buildReaderOverlayRoot(
         doc as unknown as Document,
@@ -3350,7 +3586,13 @@ describe("readerOverlay", function () {
       copyButton.dispatch("click", createClickEvent());
 
       assert.deepEqual(copied, []);
+      setFormulaCopyAction("with-dollar");
+      copyButton.dispatch("click", createClickEvent());
+      setFormulaCopyAction("without-dollar");
+      copyButton.dispatch("click", createClickEvent());
+      assert.deepEqual(copied, ["$$\nE=mc^2\n$$", "E=mc^2"]);
     } finally {
+      setFormulaCopyAction(previous);
       globals.ztoolkit = originalZtoolkit;
     }
   });
@@ -3562,6 +3804,8 @@ describe("readerOverlay", function () {
     boxes[1].dispatch("click", createClickEvent({ ctrlKey: true }));
     assert.deepEqual([...state.selectedRawIndexes], [0]);
     assert.notInclude(boxes[1].className, "mineru-copy-box-selected");
+    boxes[1].dispatch("click", createClickEvent({ metaKey: true }));
+    assert.deepEqual([...state.selectedRawIndexes], [0, 1]);
   });
 
   it("selects the rawIndex range from the last clicked box on shift click", function () {
@@ -3638,7 +3882,7 @@ describe("readerOverlay", function () {
       boxesForSelection,
       "all",
       state,
-    ) as unknown as FakeElement;
+    );
     const renderedBoxes = findElementsByClass(root, "mineru-copy-box");
 
     renderedBoxes[0].dispatch("click", createClickEvent({ ctrlKey: true }));
@@ -3667,7 +3911,7 @@ describe("readerOverlay", function () {
         [normalizedBoxes[2], normalizedBoxes[1], normalizedBoxes[0]],
         new Set([2, 0]),
       ),
-      "First paragraph\n\nFormula: E=mc^2",
+      "First paragraph\n\n$$\nE=mc^2\n$$",
     );
     assert.equal(
       formatter(
@@ -3783,6 +4027,11 @@ function createBox(
   };
 }
 
+type IntersectionObserverCallback = (
+  entries: IntersectionObserverEntry[],
+  observer: IntersectionObserver,
+) => void;
+
 function createDocumentStub(): Document & {
   headChildren: FakeElement[];
   bodyChildren: FakeElement[];
@@ -3829,7 +4078,12 @@ function createDocumentStub(): Document & {
         }
         observe(target: Element) {
           this.callback(
-            [{ isIntersecting: true, target } as IntersectionObserverEntry],
+            [
+              {
+                isIntersecting: true,
+                target,
+              } as unknown as IntersectionObserverEntry,
+            ],
             this as any,
           );
         }
@@ -3868,9 +4122,16 @@ function createDocumentStub(): Document & {
     addEventListener(type: string, listener: EventListener) {
       listeners.set(type, [...(listeners.get(type) ?? []), listener]);
     },
+    removeEventListener(type: string, listener: EventListener) {
+      listeners.set(
+        type,
+        (listeners.get(type) ?? []).filter((item) => item !== listener),
+      );
+    },
     dispatch(type: string, event: Event) {
       for (const listener of listeners.get(type) ?? []) {
-        listener.call(this, event);
+        if (typeof listener === "function") listener.call(this, event);
+        else listener.handleEvent(event);
       }
     },
   };
@@ -3903,6 +4164,8 @@ interface FakeElement {
   readOnly: boolean;
   rows: number;
   hidden: boolean;
+  focus(): void;
+  contains(node: unknown): boolean;
   children: FakeElement[];
   parentElement: FakeElement | null;
   getBoundingClientRect?: () => DOMRect;
@@ -3916,7 +4179,7 @@ interface FakeElement {
 
 function createFakeElement(): FakeElement {
   const listeners = new Map<string, EventListener[]>();
-  const element = {
+  const element: FakeElement = {
     id: "",
     className: "",
     classList: {
@@ -3963,6 +4226,12 @@ function createFakeElement(): FakeElement {
     getBoundingClientRect() {
       return createRect({ top: 0, bottom: 0, left: 0, right: 0 });
     },
+    focus() {},
+    contains(node: unknown): boolean {
+      return (
+        node === this || this.children.some((child) => child.contains(node))
+      );
+    },
     append(...children: FakeElement[]) {
       for (const child of children) {
         child.parentElement = this;
@@ -3974,7 +4243,8 @@ function createFakeElement(): FakeElement {
     },
     dispatch(type: string, event: Event) {
       for (const listener of listeners.get(type) ?? []) {
-        listener.call(this, event);
+        if (typeof listener === "function") listener.call(this, event);
+        else listener.handleEvent(event);
       }
     },
     querySelectorAll(selector: string) {
@@ -4012,7 +4282,7 @@ function toDatasetKey(name: string): string {
 }
 
 function findElementsByClass(
-  root: FakeElement,
+  root: FakeElement | HTMLElement,
   className: string,
 ): FakeElement[] {
   const matches: FakeElement[] = [];
@@ -4024,12 +4294,12 @@ function findElementsByClass(
       visit(child);
     }
   };
-  visit(root);
+  visit(root as FakeElement);
   return matches;
 }
 
 function findElementsByDataAction(
-  root: FakeElement,
+  root: FakeElement | HTMLElement,
   action: string,
 ): FakeElement[] {
   const matches: FakeElement[] = [];
@@ -4041,7 +4311,7 @@ function findElementsByDataAction(
       visit(child);
     }
   };
-  visit(root);
+  visit(root as FakeElement);
   return matches;
 }
 
@@ -4059,11 +4329,13 @@ function createClickEvent(
   input: {
     shiftKey?: boolean;
     ctrlKey?: boolean;
+    metaKey?: boolean;
   } = {},
 ): MouseEvent {
   return {
     shiftKey: input.shiftKey ?? false,
     ctrlKey: input.ctrlKey ?? false,
+    metaKey: input.metaKey ?? false,
     preventDefault() {},
     stopPropagation() {},
   } as unknown as MouseEvent;
@@ -4123,8 +4395,11 @@ function dispatchWindowEvent(
   input: {
     shiftKey?: boolean;
     ctrlKey?: boolean;
+    metaKey?: boolean;
     clientX?: number;
     clientY?: number;
+    button?: number;
+    buttons?: number;
     currentTarget?: unknown;
     target?: unknown;
     key?: string;
@@ -4135,7 +4410,9 @@ function dispatchWindowEvent(
 ): void {
   for (const listener of listeners.get(type) ?? []) {
     try {
-      listener.call(input.currentTarget ?? null, input as Event);
+      if (typeof listener === "function")
+        listener.call(input.currentTarget ?? null, input as Event);
+      else listener.handleEvent(input as Event);
     } catch (error) {
       throw new Error(
         `dispatch ${type} failed: ${error instanceof Error ? error.message : String(error)}`,

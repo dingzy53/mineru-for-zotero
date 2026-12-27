@@ -101,6 +101,41 @@ describe("storage", function () {
     );
   });
 
+  it("checks Lite readiness past a blank prefix and a split Unicode space", async function () {
+    const storage = createStorage(rootDir);
+    const attachment = {
+      id: 1,
+      key: "PREFIX",
+      libraryID: 12,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    await storage.writeLiteResult({
+      attachment,
+      mineruTaskID: "prefix",
+      source: "online",
+      markdown: "# Lite",
+    });
+    const path = joinPath(
+      resolveTmpPath(storage.getAttachmentDir(attachment)),
+      "lite-content.md",
+    );
+    const padding = " ".repeat(4095) + "\u3000";
+    for (const blank of ["", " \n", padding]) {
+      await writeText(path, blank);
+      assert.isFalse((await storage.readParseStatus(attachment)).liteReady);
+      assert.isFalse(await storage.hasLiteResult(attachment));
+      await assertRejects(() => storage.readPreferredMarkdown(attachment));
+    }
+    await writeText(path, padding + "text");
+    assert.isTrue(await storage.hasLiteResult(attachment));
+    assert.equal(
+      await storage.readPreferredMarkdown(attachment),
+      padding + "text",
+    );
+  });
+
   it("prefers precise markdown over lite markdown", async function () {
     const storage = createStorage("TmpD/mineru-copy-partial-lite-test");
     const attachment = {
@@ -914,6 +949,58 @@ describe("storage", function () {
     assert.equal(await storage.countReadyResults(), 1);
   });
 
+  it("replays custom page offsets and image paths when refreshing merged boxes", async function () {
+    const storage = createStorage(rootDir);
+    const attachment = {
+      id: 1,
+      key: "MERGEDIMG",
+      libraryID: 12,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    const chunk = {
+      pages: [
+        {
+          page_idx: 0,
+          blocks: [
+            {
+              type: "image",
+              image_path: "a.png",
+              bbox: [0, 0, 1, 1],
+              markdown: "![](images/a.png)",
+            },
+          ],
+        },
+      ],
+    };
+    await writeResultOrFail(storage, {
+      attachment,
+      mineruTaskID: "a,b",
+      rawResult: [chunk, chunk],
+      chunkPageCounts: [4, 3],
+      markdown: "![](images/part1_a.png)",
+      boxes: normalizedBoxes,
+      images: [{ path: "part1_a.png", bytes: new Uint8Array([1]) }],
+    });
+    await markWrittenByOlderVersion(storage, attachment);
+    const boxes = await storage.readBoxes(attachment);
+    assert.deepEqual(
+      boxes.map((box) => box.page),
+      [1, 5],
+    );
+    assert.equal(boxes[1].imagePath, "part1_a.png");
+    assert.equal(boxes[1].markdown, "![](images/part1_a.png)");
+    assert.equal(
+      await storage.readImageDataURL(attachment, "images/part1_a.png"),
+      "data:image/png;base64,AQ==",
+    );
+    assert.deepEqual(
+      await storage.readBoxes(attachment),
+      JSON.parse(JSON.stringify(boxes)),
+    );
+  });
+
   it("repairs duplicate rawIndex values left by older chunk merges", async function () {
     const storage = createStorage(rootDir);
     const attachment = {
@@ -933,7 +1020,6 @@ describe("storage", function () {
     await writeResultOrFail(storage, {
       attachment,
       mineruTaskID: "task-1,task-2",
-      // A merged raw result is an array, which the stale-box refresh skips.
       rawResult: [mineruResultFixture, mineruResultFixture],
       markdown: "one\n\n---\n\ntwo",
       boxes: legacyBoxes,
@@ -980,6 +1066,39 @@ describe("storage", function () {
     });
 
     assert.deepEqual(await storage.readBoxes(attachment), [normalizedBoxes[0]]);
+  });
+
+  it("retries normalization after sync restores a damaged raw file", async function () {
+    const storage = createStorage(rootDir);
+    const attachment = {
+      id: 1,
+      key: "RESTORED",
+      libraryID: 12,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    await writeResultOrFail(storage, {
+      attachment,
+      mineruTaskID: "partial",
+      rawResult: mineruResultFixture,
+      markdown: "Body",
+      boxes: [normalizedBoxes[0]],
+    });
+    await markWrittenByOlderVersion(storage, attachment);
+    const file = joinPath(
+      resolveTmpPath(storage.getAttachmentDir(attachment)),
+      "mineru-result.json",
+    );
+    await writeText(file, "{");
+    assert.deepEqual(await storage.readBoxes(attachment), [normalizedBoxes[0]]);
+    assert.isUndefined((await storage.readManifest(attachment)).boxesVersion);
+    await writeText(file, JSON.stringify(mineruResultFixture));
+    assert.lengthOf(await storage.readBoxes(attachment), 3);
+    assert.equal(
+      (await storage.readManifest(attachment)).boxesVersion,
+      BOX_NORMALIZER_VERSION,
+    );
   });
 
   it("stamps the normalizer version after refreshing an older result", async function () {
@@ -1310,9 +1429,9 @@ async function withSecondMoveFailure(
       return originalIOUtilsMove.call(IOUtils, from, to);
     };
   } else if (originalOSFileMove && runtime.OS?.File) {
-    runtime.OS.File.move = async (from, to, options) => {
+    runtime.OS.File.move = async (from, to) => {
       failOnSecondMove();
-      return originalOSFileMove.call(runtime.OS?.File, from, to, options);
+      return originalOSFileMove.call(runtime.OS?.File, from, to);
     };
   }
 
@@ -1448,7 +1567,10 @@ async function removeTestDir(name: string): Promise<void> {
     }
     const runtime = globalThis as typeof globalThis & { OS?: typeof OS };
     if (runtime.OS && (await runtime.OS.File.exists(path))) {
-      await runtime.OS.File.remove(path, { recursive: true });
+      await runtime.OS.File.removeDir(path, {
+        ignoreAbsent: true,
+        ignorePermissions: true,
+      });
     }
   } catch {
     // Cleanup is best effort; a failed removal must not fail the suite.

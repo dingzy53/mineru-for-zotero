@@ -3,6 +3,7 @@ import { hasClassName, isInsideClassTarget } from "./dom";
 import {
   applyReaderOverlayBoxSelectionFromElement,
   findBoxAtPoint,
+  hasSelectionModifier,
   isEventTarget,
   setHoveredBox,
   setOverlayModifierActive,
@@ -84,7 +85,11 @@ export function createReaderOverlayPositioningController(
   for (const container of scrollContainers) {
     container.addEventListener("scroll", schedule, true);
   }
-  intervalHandle = options.win.setInterval(schedule, options.intervalMS ?? 500);
+  intervalHandle = options.win.setInterval(() => {
+    if (cleaned) return;
+    ensureReaderOverlayStyles(options.doc);
+    schedule();
+  }, options.intervalMS ?? 500);
 
   schedule();
 
@@ -190,7 +195,7 @@ export function createReaderOverlayPositioningController(
     },
   };
 
-  /** Coalesces high-frequency scroll and resize updates, refreshing style bridging before each reposition. */
+  /** Coalesces high-frequency scroll and resize updates. */
   function schedule(): void {
     if (cleaned || scheduledHandle !== null) {
       return;
@@ -201,7 +206,6 @@ export function createReaderOverlayPositioningController(
       scheduledHandle = requestFrame.call(options.win, () => {
         scheduledHandle = null;
         if (!cleaned) {
-          ensureReaderOverlayStyles(options.doc);
           options.reposition();
         }
       });
@@ -211,7 +215,6 @@ export function createReaderOverlayPositioningController(
     scheduledHandle = options.win.setTimeout(() => {
       scheduledHandle = null;
       if (!cleaned) {
-        ensureReaderOverlayStyles(options.doc);
         options.reposition();
       }
     }, 16);
@@ -257,7 +260,7 @@ export function createReaderOverlayPositioningController(
     }
 
     const keyEvent = event as KeyboardEvent;
-    const active = Boolean(keyEvent.shiftKey || keyEvent.ctrlKey);
+    const active = hasSelectionModifier(keyEvent);
     clearPendingModifierBlurCleanup();
     modifierActive = active;
     setOverlayModifierActive(options.root, active);
@@ -327,7 +330,7 @@ export function createReaderOverlayPositioningController(
             formulaMenuActive,
           }));
     clearPendingModifierBlurCleanup();
-    modifierActive = Boolean(mouseEvent.shiftKey || mouseEvent.ctrlKey);
+    modifierActive = hasSelectionModifier(mouseEvent);
     setOverlayModifierActive(options.root, modifierActive);
     setHoveredBox(options.root, hitBox);
   }
@@ -343,16 +346,21 @@ export function createReaderOverlayPositioningController(
     options.win.clearTimeout(handle);
   }
 
-  /** Applies the overlay's own multi-selection semantics on Shift- or Ctrl-click. */
+  /** Applies the overlay's own multi-selection semantics for modified clicks outside interactive boxes. */
   function onReaderModifiedDown(event: Event): void {
     const mouseEvent = event as MouseEvent;
-    if (!mouseEvent.shiftKey && !mouseEvent.ctrlKey) {
+    if (!hasSelectionModifier(mouseEvent)) {
       return;
     }
     if (mouseEvent.button !== undefined && mouseEvent.button !== 0) {
       return;
     }
     if (
+      // Direct box clicks already have their own handler. Capture only
+      // handles clicks that would otherwise go through to PDF.js.
+      isInsideClassTarget(event.target, ".mineru-copy-box", [
+        "mineru-copy-box",
+      ]) ||
       isInsideSelectPanelTarget(event.target) ||
       isInsideFormulaMenuTarget(event.target)
     ) {
@@ -618,18 +626,24 @@ export function forwardWheelToUnderlyingElement(
   root: HTMLElement,
   event: WheelEvent,
 ): boolean {
-  const elementFromPoint = doc.elementFromPoint?.bind(doc);
-  if (!elementFromPoint) {
-    return false;
-  }
-
   let target: Element | null;
-  const restoreOverlayHitTesting = disableOverlayHitTesting(root);
-  try {
-    target = elementFromPoint(event.clientX, event.clientY);
-  } finally {
-    restoreOverlayHitTesting();
-  }
+  if (typeof doc.elementsFromPoint === "function") {
+    target =
+      doc
+        .elementsFromPoint(event.clientX, event.clientY)
+        .find((element) => element !== root && !root.contains(element)) ?? null;
+  } else if (doc.elementFromPoint) {
+    // Compatibility with older reader documents that lack elementsFromPoint.
+    const previous = root.style.pointerEvents;
+    root.classList?.add("mineru-copy-wheel-through");
+    root.style.pointerEvents = "none";
+    try {
+      target = doc.elementFromPoint(event.clientX, event.clientY);
+    } finally {
+      root.style.pointerEvents = previous;
+      root.classList?.remove("mineru-copy-wheel-through");
+    }
+  } else return false;
 
   if (!target || root.contains(target)) {
     return false;
@@ -663,25 +677,6 @@ export function forwardWheelToUnderlyingElement(
     forwardedWheelEvents.delete(forwarded);
   }
   return true;
-}
-
-/** Temporarily disables overlay hit testing to avoid toolbar flicker when forwarding wheel events. */
-function disableOverlayHitTesting(root: HTMLElement): () => void {
-  const elements = [root, ...Array.from(root.querySelectorAll?.("*") ?? [])];
-  const previousPointerEvents = elements.map((element) => ({
-    element: element as HTMLElement,
-    pointerEvents: (element as HTMLElement).style.pointerEvents,
-  }));
-
-  for (const { element } of previousPointerEvents) {
-    element.style.pointerEvents = "none";
-  }
-
-  return () => {
-    for (const { element, pointerEvents } of previousPointerEvents) {
-      element.style.pointerEvents = pointerEvents;
-    }
-  };
 }
 
 /** Resolves WheelEvent constructor from the reader window when absent in the plugin global. */

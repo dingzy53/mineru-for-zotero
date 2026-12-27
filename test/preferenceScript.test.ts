@@ -10,12 +10,16 @@ import {
   getMarkdownApiEnabled,
   getMcpEnabled,
   getMcpToken,
+  getLocalApiKey,
+  setLocalApiKey,
   getLocalApiBaseURL,
   getLocalApiTimeoutMinutes,
   getOnlineApiTimeoutMinutes,
   getParseTier,
   getParseSource,
   getSaveImages,
+  getFormulaCopyAction,
+  setFormulaCopyAction,
   getStatusTagsEnabled,
   setMarkdownApiEnabled,
   setMcpEnabled,
@@ -37,10 +41,12 @@ describe("preferenceScript", function () {
       'data-l10n-id="mineruForZotero-pref-api-service-title"',
       'id="zotero-prefpane-mineruForZotero-api-key"',
       'id="zotero-prefpane-mineruForZotero-online-api-timeout-minutes"',
+      'id="zotero-prefpane-mineruForZotero-local-api-key"',
       'id="zotero-prefpane-mineruForZotero-local-api-base-url"',
       'id="zotero-prefpane-mineruForZotero-local-api-timeout-minutes"',
       'id="zotero-prefpane-mineruForZotero-parse-source"',
       'id="zotero-prefpane-mineruForZotero-parse-tier"',
+      'id="zotero-prefpane-mineruForZotero-formula-copy-action"',
       'data-l10n-id="mineruForZotero-pref-data-storage-title"',
       'id="zotero-prefpane-mineruForZotero-save-images"',
       'id="zotero-prefpane-mineruForZotero-status-tags"',
@@ -168,6 +174,43 @@ describe("preferenceScript", function () {
       assert.equal(getLocalApiTimeoutMinutes(), 30);
     } finally {
       setLocalApiTimeoutMinutes(30);
+    }
+  });
+
+  it("stores the local server token in its own preference", function () {
+    const input = fakePreferenceElement("");
+    const document = fakePreferenceDocument({
+      "zotero-prefpane-mineruForZotero-local-api-key": input,
+    });
+    const previous = getLocalApiKey();
+    try {
+      registerPreferenceValueSync(document);
+      input.value = " local-only ";
+      input.emit("change");
+      assert.equal(getLocalApiKey(), "local-only");
+    } finally {
+      setLocalApiKey(previous);
+    }
+  });
+
+  it("persists the formula shortcut from its radio group and ignores unknown values", function () {
+    const control = fakePreferenceElement("menu", "", "radiogroup");
+    const document = fakePreferenceDocument({
+      "zotero-prefpane-mineruForZotero-formula-copy-action": control,
+    });
+    const previous = getFormulaCopyAction();
+    try {
+      setFormulaCopyAction("menu");
+      registerPreferenceValueSync(document);
+      assert.equal(control.value, "menu");
+      control.value = "without-dollar";
+      control.emit("command");
+      assert.equal(getFormulaCopyAction(), "without-dollar");
+      control.value = "unrecognized";
+      control.emit("change");
+      assert.equal(getFormulaCopyAction(), "without-dollar");
+    } finally {
+      setFormulaCopyAction(previous);
     }
   });
 
@@ -353,11 +396,11 @@ describe("preferenceScript", function () {
       assert.equal(elements.token.value, "first-token");
       assert.equal(
         elements["command-http"].value,
-        `claude mcp add --transport http mineru-for-zotero ${endpoint} --header "Authorization: Bearer first-token"`,
+        `claude mcp add --transport http mineru-for-zotero ${endpoint} --header 'Authorization: Bearer first-token'`,
       );
       assert.equal(
         elements["command-stdio"].value,
-        `claude mcp add mineru-for-zotero -e MINERU_ZOTERO_TOKEN=first-token -e MINERU_ZOTERO_URL=${endpoint} -- node "/data/mineru-mcp/mineru-for-zotero-mcp.mjs"`,
+        `claude mcp add mineru-for-zotero -e MINERU_ZOTERO_TOKEN=first-token -e MINERU_ZOTERO_URL=${endpoint} -- node '/data/mineru-mcp/mineru-for-zotero-mcp.mjs'`,
       );
 
       elements["copy-token"].emit("click");
@@ -524,7 +567,8 @@ function fakePreferenceElement(
     },
     emit(type) {
       for (const listener of listeners.get(type) ?? []) {
-        listener({ type } as Event);
+        if (typeof listener === "function") listener({ type } as Event);
+        else listener.handleEvent({ type } as Event);
       }
     },
     getAttribute(name) {

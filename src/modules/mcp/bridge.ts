@@ -64,9 +64,21 @@ export async function installBridge(
   return true;
 }
 
+/** The pasted command runs in a POSIX shell or Windows PowerShell. */
+export function shellArgument(value: string, windows: boolean): string {
+  if (windows) return "'" + value.replace(/'/g, "''") + "'";
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+function argument(value: string): string {
+  return /^[-A-Za-z0-9_.:=/+]+$/.test(value)
+    ? value
+    : shellArgument(value, Zotero.isWin);
+}
+
 /** `claude mcp add` for a direct HTTP connection. */
 export function httpCommand(token: string, endpoint: string): string {
-  return `claude mcp add --transport http ${MCP_SERVER_NAME} ${endpoint} --header "Authorization: Bearer ${token}"`;
+  return `claude mcp add --transport http ${MCP_SERVER_NAME} ${argument(endpoint)} --header ${argument(`Authorization: Bearer ${token}`)}`;
 }
 
 /** `claude mcp add` for the bridge; the URL is given only when it isn't the default. */
@@ -75,9 +87,9 @@ export function bridgeCommand(
   endpoint: string,
   path: string = bridgePath(),
 ): string {
-  const env = [`-e MINERU_ZOTERO_TOKEN=${token}`];
+  const env = [`-e ${argument(`MINERU_ZOTERO_TOKEN=${token}`)}`];
   if (endpoint !== DEFAULT_ENDPOINT) {
-    env.push(`-e MINERU_ZOTERO_URL=${endpoint}`);
+    env.push(`-e ${argument(`MINERU_ZOTERO_URL=${endpoint}`)}`);
   }
-  return `claude mcp add ${MCP_SERVER_NAME} ${env.join(" ")} -- node "${path}"`;
+  return `claude mcp add ${MCP_SERVER_NAME} ${env.join(" ")} -- node ${shellArgument(path, Zotero.isWin)}`;
 }

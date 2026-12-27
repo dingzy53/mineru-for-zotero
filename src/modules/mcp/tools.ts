@@ -62,7 +62,7 @@ const plain: JSONSchema = {
 const collectionRef: JSONSchema = {
   type: "string",
   description:
-    "Collection key or exact name, from mineru_list_collections. Prefer the key when two collections share a name.",
+    "Collection key, full path or exact name from mineru_list_collections. Prefer the key when two collections share a name.",
 };
 
 function library(args: Record<string, any>, ctx: ToolContext): number {
@@ -202,7 +202,11 @@ export const TOOLS: ToolDef[] = [
           type: "string",
           description: "Only items added on or after this date (YYYY-MM-DD).",
         },
-        has_pdf: { type: "boolean", description: "Only items with a PDF." },
+        has_pdf: {
+          type: "boolean",
+          description:
+            "True for items with a PDF, false for those without one.",
+        },
         parsed_only: {
           type: "boolean",
           description: "Only items with a parse result that can be read.",
@@ -237,9 +241,11 @@ export const TOOLS: ToolDef[] = [
         sortOrder: args.sort_order,
       };
       const { sortBy: _sortBy, sortOrder: _sortOrder, ...criteria } = filters;
-      const hasCriteria = Object.values(criteria).some((value) =>
-        typeof value === "string" ? value.trim().length > 0 : Boolean(value),
-      );
+      const hasCriteria =
+        args.has_pdf !== undefined ||
+        Object.values(criteria).some((value) =>
+          typeof value === "string" ? value.trim().length > 0 : Boolean(value),
+        );
       if (!hasCriteria) {
         throw new ToolError(
           "Give at least one filter (title, creator, year, collection, tag, …). To list a whole collection use mineru_collection_status.",
@@ -278,6 +284,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const paper = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "full",
         includeFilePath: true,
       })) as PaperHeader & { content: string };
@@ -312,6 +319,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const section = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "section",
         sectionPath: args.section_path,
         includeSubsections: args.include_subsections,
@@ -351,6 +359,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const found = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "search",
         q: args.query,
         contextParagraphs: args.context_paragraphs,
@@ -393,6 +402,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const found = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "locate",
         q: args.query,
         contextParagraphs: 0,
@@ -436,6 +446,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const paper = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "full",
         includeFilePath: true,
       })) as PaperHeader & { content: string };

@@ -1,4 +1,5 @@
 pref("apiKey", "");
+pref("localApiKey", "");
 pref("parseSource", "online");
 pref("parseTier", "standard");
 pref("localApiBaseURL", "http://127.0.0.1:8000");
@@ -7,6 +8,7 @@ pref("apiEnabled", false);
 pref("mcpEnabled", true);
 pref("mcpToken", "");
 pref("saveImages", true);
+pref("formulaCopyAction", "menu");
 pref("syncFolder", "");
 pref("autoParsePageLimit", 0);
 pref("statusTags", true);

@@ -23,7 +23,7 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 - Show MinerU boxes in the Zotero PDF Reader.
 - Switch between all boxes, hovered boxes, and off mode.
 - Copy a single text, title, list, table, image caption, reference, formula, or other recognized box.
-- Select multiple boxes with `Shift` or `Ctrl`, then copy them together in reading order.
+- Select multiple boxes with `Shift`, `Ctrl` or `Cmd` (macOS), then copy them together in reading order.
 - Copy the full parsed Markdown from the reader toolbar when no boxes are selected.
 - Optionally save images from MinerU results into the local result folder.
 
@@ -54,20 +54,20 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 ## Setup
 
 1. Open **Edit → Settings → MinerU for Zotero** (**Zotero → Settings** on macOS).
-2. Get your API Key from [MinerU API Token Management](https://mineru.net/apiManage/token) and enter it.
+2. For online parsing, enter your [MinerU API token](https://mineru.net/apiManage/token). For a self-hosted server, fill in **Local server token** only if that server requires authentication.
 3. Choose the `API Type`:
    - `Online API` uses the official MinerU cloud and always parses at the `standard` tier.
    - `Local API` points at a self-hosted MinerU 4 server (default `http://127.0.0.1:8000`); enter its address and pick a `Parse Tier` (`flash`, `basic`, `standard`, or `advanced`). If the server doesn't offer that tier, the parse stops before uploading and names the tiers it does offer. Click **Test** next to the address to check it: it shows the server's MinerU version and tiers, or why it can't be reached. The test only reads `/v1/health` and `/v1/tiers`. The online token has no such test, because MinerU's online API has no request that checks a token without spending quota.
 4. The two parse timeouts cover waiting for MinerU to finish a PDF. Uploads have their own limit: an upload stops after 3 minutes without progress (or, where no progress is reported, after a limit scaled to the file size, at least 30 minutes). The Task Manager shows upload progress for the local API. Resume uploads it again.
 5. Optional: enable `Save parsed result images` if you want images from MinerU results to be saved locally.
 
-The API Key is stored only in local Zotero preferences.
+**Upgrading a local server setup** — Earlier versions shared one token field. The previous value stays in the online field. If that value was a local token, move it to **Local server token** and clear the online field before switching services.
 
 ## Parse a PDF
 
 1. In the Zotero item list, select one or more PDF attachments.
 2. Right-click the selection and choose `Parse PDF with MinerU`.
-3. Wait until Zotero shows `MinerU parsing finished`.
+3. Check progress in **Tools → MinerU Task Manager**. A successful parse finishes without a pop-up.
 4. Open the parsed PDF in the Zotero PDF Reader.
 
 If a selected PDF already has a parse result, choose one of these options:
@@ -86,9 +86,11 @@ If parsing fails during replacement, the existing usable result is kept.
    - `Show only hovered box`
    - `Disable plugin features`
 4. Hover over a box and click `Copy`.
-5. For formulas, choose `Copy with $` or `Copy without $`.
+5. For formulas, choose `Copy with $` or `Copy without $`. To copy in one click, choose a format under **Settings → MinerU for Zotero → Formula copy button**. Hover over the button to see both options at any time.
 
-For multi-box copying, hold `Shift` or `Ctrl` while clicking boxes. Then use the toolbar menu to copy the selected content or clear the selection. If no boxes are selected, the same copy button copies the full parsed Markdown.
+With the keyboard, press `Tab` to reach a rendered page and use `↑` or `↓` to move between boxes. Press `Tab` again to reach the actions. On a formula or table button, `↓` opens the format menu. Use the arrow keys to choose an option, `Enter` to copy, and `Esc` to dismiss the menu.
+
+For multi-box copying, hold `Shift`, `Ctrl` or `Cmd` (macOS) while clicking boxes. Then use the toolbar menu to copy the selected content or clear the selection. If no boxes are selected, the same copy button copies the full parsed Markdown.
 
 ## Local results and Task Manager
 
@@ -99,6 +101,8 @@ You can also open the **MinerU Task Manager** from **Tools → MinerU Task Manag
 <img src="docs/images/task-manager.png" alt="The MinerU Task Manager" width="920">
 
 Parsing jobs survive Zotero restarts. If Zotero closes while a job is running, the job is marked as failed on the next start and shows a `Resume` button in the Task Manager. Resuming keeps every finished page-range part and only re-submits the missing parts, so a long parse does not have to start over. Transient network drops during polling and downloading reconnect automatically with backoff instead of failing the job.
+
+Clearing task history also removes the saved parts for the cleared jobs. Keep a cancelled or interrupted job in the list if you intend to resume it. Before cleaning orphaned results, finish syncing your library. Task Manager asks for confirmation and checks that each attachment is still missing.
 
 The result folder contains the parsed Markdown, box data used by the reader, and optional images. External tools may read these files, but editing them is not recommended.
 
@@ -116,8 +120,9 @@ To migrate only your parsed results without re-running parsing or consuming API 
 
 ### Agent-friendly sync folder
 
-For AI workflows, you can configure an **Agent-friendly Sync Folder** in the settings. When enabled, MinerU for Zotero will automatically copy parsed results (Markdown + images) into a clean, flat directory structure named after the citation key and title (`[CitationKey] - Title/`). When two PDFs would share a folder name (for example a paper and its supplement), the attachment key is appended to keep them apart (`[CitationKey] - Title [ATTACHMENTKEY]/`).
-It will also automatically generate a `metadata.bib` file containing the BibTeX metadata for each item. You can click `Sync All Results Now` in the settings to bulk-export all existing historical results to this folder.
+Set **Agent-friendly Sync Folder** to a dedicated directory, then click **Sync All Results Now** or sync individual results from Task Manager. The plugin copies results on demand. Each folder contains the paper’s Markdown, available images and parse data. It also includes `metadata.bib` when the metadata export succeeds. The file `_index.json` records each attachment separately.
+
+The folder name starts with the citation key or year and the paper title. If the name is taken, the plugin tries a second name with the attachment key. Sync replaces only folders identified by a matching library and attachment manifest. Keep personal edits outside exported folders because a later sync can replace their contents.
 
 This lets AI agents read the Markdown files directly. For searching, reading single sections and finding page numbers without knowing the folder layout, connect the agent to the [MCP server](#mcp-server-for-ai-agents) instead.
 
@@ -305,7 +310,7 @@ Common parameters:
 | `parentKey`             | `collections`                                                  | Optional parent collection key.                                            |
 | `title`                 | `search`                                                       | Title keyword used to find candidate Zotero items.                         |
 | `creator`               | `search`                                                       | Creator/author substring to match.                                         |
-| `collection`            | `search`, `status`                                             | Collection name or key to filter within a folder. Required for `status`.   |
+| `collection`            | `search`, `status`                                             | Key, full path (`Parent/Child`) or unique name. Required for `status`.     |
 | `includeSubcollections` | `status`                                                       | Also report items in the collection's subcollections (`true`).             |
 | `tag`                   | `search`                                                       | Exact tag to filter.                                                       |
 | `abstract`              | `search`                                                       | Abstract keyword to search.                                                |
@@ -314,7 +319,7 @@ Common parameters:
 | `doi`                   | `search`                                                       | DOI substring to match.                                                    |
 | `itemType`              | `search`                                                       | Item type filter (e.g. `journalArticle`, `conferencePaper`).               |
 | `since`                 | `search`                                                       | Date added filter (`YYYY-MM-DD`).                                          |
-| `hasPdf`                | `search`                                                       | Filter items that have at least one PDF attachment (`true`).               |
+| `hasPdf`                | `search`                                                       | Filter for items with a PDF (`true`) or without one (`false`).             |
 | `parsedOnly`            | `search`                                                       | Filter items with ready MinerU parse results (`true`).                     |
 | `sortBy`                | `search`                                                       | Sort by `dateAdded`, `dateModified`, `title`, or `year`.                   |
 | `sortOrder`             | `search`                                                       | Sort direction (`asc` or `desc`).                                          |
@@ -333,16 +338,24 @@ Common error codes:
 - `api-disabled`: the local Markdown query API is not enabled in settings.
 - `invalid-request`: a required parameter is missing or invalid; `/parse` also returns it for non-`POST` requests.
 - `ambiguous-attachment`: the regular item has multiple PDFs; pass `attachmentKey`.
-- `collection-not-found`: the `collection` search filter matches no collection key or name in the library; list them with `/collections`.
+- `collection-not-found`: the search filter matches no collection key, path or name in the library.
+- `ambiguous-collection` means multiple collections matched. Use a key from `/collections`.
 - `parse-result-not-found`: the target PDF has no usable parse result yet; parse it in Zotero or through `/parse` first.
 - `section-not-found`: the section path does not match; run `granularity=headings` first to inspect exact paths.
 - `missing-query`: `granularity=search` was used without `q`.
+
+## Limitations
+
+- The plugin checks the 200 MiB PDF limit before submission when the size is available. Longer papers are sent as page ranges of up to 200 pages each. If the reader cannot determine a page count and no previous count applies, the server receives one request without a page range and may reject it.
+- A result archive can contain up to 256 MiB per extracted file and 512 MiB of extracted data in total. The plugin skips the PDF copies sometimes returned in these archives.
+- Resume depends on the local cache and the server retaining the task. If a local task disappears, the plugin can resubmit that unfinished part. Check Task Manager before retrying an interrupted online submission to avoid spending quota twice.
+- Zotero item sync does not transfer the local parse files. Wait for the library to finish syncing before copying results or cleaning up missing attachments.
 
 ## Privacy and security
 
 - **Online API:** the PDF is sent to MinerU for parsing. The plugin gets an upload link from `mineru.net`, uploads the file to MinerU's cloud storage, and downloads the result from MinerU's download server. MinerU's own terms and privacy policy apply.
 - **Local API:** the PDF goes only to the server address you set.
-- **API key:** stored in your local Zotero preferences and sent only to `mineru.net`.
+- Zotero stores the two tokens in separate local preferences. Local tests and parses use only the local server token. Check the address before running **Test** or switching servers.
 - **Files:** results go to the `mineru-copy` folder in your Zotero data directory, and to the sync folder if you set one.
 - **MCP server (for AI agents):** enabled by default on `127.0.0.1` and protected by a 256-bit bearer token stored in Zotero preferences (plus `Origin` header rejection for browser pages). Authenticated callers can read stored Markdown file paths and start parses. The plugin copies the stdio bridge script into `<Zotero data directory>/mineru-mcp/`, and the bridge caches tool metadata (no paper content, no token) in `~/.cache/mineru-for-zotero/`. When Zotero's debug output is enabled, it logs request headers including the bearer token.
 - **Local Markdown query API:** off by default. When on, it answers only on this computer (`127.0.0.1`) and has no token of its own.
@@ -379,7 +392,7 @@ Open the Task Manager from **Tools → MinerU Task Manager**. Jobs that were run
 Install dependencies:
 
 ```shell
-npm install
+npm ci
 ```
 
 Start development mode:
@@ -388,13 +401,18 @@ Start development mode:
 npm start
 ```
 
-Run tests, checks, and build:
+Run these checks from the repository root with Node.js 24.
 
 ```shell
-npm test
-npm run lint:check
 npm run build
+npm run typecheck:test
+npm run lint:check
+npm run test:offline
+npm run test:bridge
+npm test -- --no-watch --exit-on-finish
 ```
+
+The offline tests cover bootstrap, localization, Task Manager dialogs and connector settings. The bridge suite starts a temporary loopback server. The final command runs the TypeScript suites in a separate Zotero test profile. Run the build again afterward to package a production XPI.
 
 ## License
 

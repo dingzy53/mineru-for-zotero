@@ -20,9 +20,64 @@ import {
   destroyButtonBinding,
   ensureButtonBinding,
 } from "../src/modules/readerToolbar/binding";
+import { registerReaderToolbarWindow } from "../src/modules/readerToolbar/registration";
 import { updateMenu } from "../src/modules/readerToolbar/panel";
 
 describe("readerToolbar", function () {
+  it("coalesces bursts of window mutations and cancels the last scan on cleanup", function () {
+    let scans = 0;
+    let notify!: () => void;
+    let tick!: () => void;
+    let disconnected = false;
+    const timers = new Map<number, () => void>();
+    let next = 0;
+    const win = {
+      document: { documentElement: {} },
+      get Zotero_Tabs() {
+        scans++;
+        return { _tabs: [] };
+      },
+      MutationObserver: class {
+        constructor(callback: () => void) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {
+          disconnected = true;
+        }
+      },
+      setTimeout(callback: () => void) {
+        timers.set(++next, callback);
+        return next;
+      },
+      clearTimeout(id: number) {
+        timers.delete(id);
+      },
+      setInterval(callback: () => void) {
+        tick = callback;
+        return 1;
+      },
+      clearInterval() {},
+    } as unknown as _ZoteroTypes.MainWindow;
+    const registration = registerReaderToolbarWindow(win);
+    for (let i = 0; i < 100; i++) notify();
+    assert.equal(scans, 1);
+    assert.equal(timers.size, 1);
+    timers.get(next)!();
+    assert.equal(scans, 2);
+    notify();
+    tick();
+    assert.equal(scans, 3);
+    assert.isEmpty(timers);
+    notify();
+    registration.cleanup();
+    notify();
+    tick();
+    assert.isTrue(disconnected);
+    assert.isEmpty(timers);
+    assert.equal(scans, 3);
+  });
+
   it("closes the open menu on Escape in the reader or main window", function () {
     const zoteroWin = Zotero.getMainWindow();
     const restoreLocale = installReaderToolbarLocale();
@@ -141,7 +196,7 @@ describe("readerToolbar", function () {
     const anchor = findReaderToolbarAnchor(doc);
 
     assert.strictEqual(anchor?.parent, parent);
-    assert.strictEqual(anchor?.after, next);
+    assert.strictEqual(anchor?.after, next as unknown as HTMLElement);
   });
 
   it("falls back to the reader toolbar start section", function () {
@@ -172,7 +227,7 @@ describe("readerToolbar", function () {
           style: {},
           addEventListener(type: string, listener: EventListener) {
             if (type === "click") {
-              this.click = listener;
+              Reflect.set(this, "click", listener);
             }
           },
           click: undefined as EventListener | undefined,
@@ -285,14 +340,14 @@ describe("readerToolbar", function () {
           innerHTML: "",
           style: { backgroundColor: "" },
           children: [] as unknown[],
-          append(...nodes: unknown[]) {
+          append(this: { children: unknown[] }, ...nodes: unknown[]) {
             this.children.push(...nodes);
           },
-          replaceChildren(...nodes: unknown[]) {
+          replaceChildren(this: { children: unknown[] }, ...nodes: unknown[]) {
             this.children.splice(0, this.children.length, ...nodes);
           },
           setAttribute(name: string, value: string) {
-            this[name] = value;
+            Reflect.set(this, name, value);
           },
           addEventListener() {},
         } as unknown as HTMLElement;
@@ -372,14 +427,14 @@ describe("readerToolbar", function () {
           innerHTML: "",
           style: { backgroundColor: "" },
           children: [] as unknown[],
-          append(...nodes: unknown[]) {
+          append(this: { children: unknown[] }, ...nodes: unknown[]) {
             this.children.push(...nodes);
           },
-          replaceChildren(...nodes: unknown[]) {
+          replaceChildren(this: { children: unknown[] }, ...nodes: unknown[]) {
             this.children.splice(0, this.children.length, ...nodes);
           },
           setAttribute(name: string, value: string) {
-            this[name] = value;
+            Reflect.set(this, name, value);
           },
           addEventListener() {},
         } as unknown as HTMLElement;
@@ -421,7 +476,7 @@ describe("readerToolbar", function () {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg"><path d="M1 1"></path></svg>';
     setReaderToolbarModeIconSVG("hover", svg);
-    let click: EventListener | undefined;
+    let click: ((event: Event) => void) | undefined;
     const doc = {
       createElement(tagName: string) {
         return {
@@ -434,10 +489,10 @@ describe("readerToolbar", function () {
             padding: "",
           },
           setAttribute(name: string, value: string) {
-            this[name] = value;
+            Reflect.set(this, name, value);
           },
           addEventListener(type: string, listener: EventListener) {
-            if (type === "click") {
+            if (type === "click" && typeof listener === "function") {
               click = listener;
             }
           },
@@ -484,8 +539,10 @@ describe("readerToolbar", function () {
     }
 
     const doc = createToolbarDocumentStub();
-    const menu = doc.createElement("div") as HTMLDivElement;
-    let resolveApply: (() => void) | null = null;
+    const menu = doc.createElement("div") as ReturnType<
+      typeof createToolbarElement
+    >;
+    let resolveApply: (() => void) | undefined;
     const renderMenu = updateMenu as unknown as (
       reader: _ZoteroTypes.ReaderInstance,
       doc: Document,
@@ -563,11 +620,11 @@ describe("readerToolbar", function () {
       title: "",
       style: {},
       setAttribute(name: string, value: string) {
-        this[name] = value;
+        Reflect.set(this, name, value);
       },
       replaceChildren(...nodes: unknown[]) {
         children.splice(0, children.length, ...nodes);
-        this.textContent = "";
+        (this as { textContent: string }).textContent = "";
       },
     } as unknown as HTMLButtonElement & { "aria-label"?: string };
     const doc = {
@@ -611,7 +668,7 @@ describe("readerToolbar", function () {
         return children[0] ?? null;
       },
       setAttribute(name: string, value: string) {
-        this[name] = value;
+        Reflect.set(this, name, value);
       },
       replaceChildren(...nodes: unknown[]) {
         replaceChildrenCount += 1;
@@ -686,21 +743,28 @@ function createToolbarElement(): HTMLButtonElement &
     style: {},
     dataset: {},
     children: [] as Array<ReturnType<typeof createToolbarElement>>,
-    append(...nodes: Array<ReturnType<typeof createToolbarElement>>) {
+    append(
+      this: { children: unknown[] },
+      ...nodes: Array<ReturnType<typeof createToolbarElement>>
+    ) {
       this.children.push(...nodes);
     },
-    replaceChildren(...nodes: Array<ReturnType<typeof createToolbarElement>>) {
+    replaceChildren(
+      this: { children: unknown[] },
+      ...nodes: Array<ReturnType<typeof createToolbarElement>>
+    ) {
       this.children.splice(0, this.children.length, ...nodes);
     },
     setAttribute(name: string, value: string) {
-      this[name] = value;
+      Reflect.set(this, name, value);
     },
     addEventListener(type: string, listener: EventListener) {
       listeners.set(type, [...(listeners.get(type) ?? []), listener]);
     },
     dispatch(type: string, event: Event) {
       for (const listener of listeners.get(type) ?? []) {
-        listener.call(this, event);
+        if (typeof listener === "function") listener.call(this, event);
+        else listener.handleEvent(event);
       }
     },
   } as unknown as HTMLButtonElement &
@@ -720,7 +784,7 @@ function findToolbarButtonByLabel(
     if (!current) {
       continue;
     }
-    if ((current["aria-label"] as string | undefined) === label) {
+    if (Reflect.get(current, "aria-label") === label) {
       return current;
     }
     queue.push(...current.children);

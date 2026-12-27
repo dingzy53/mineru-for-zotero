@@ -13,35 +13,26 @@ const MIDDLE_JSON_NAMES = ["middle_json.json", "layout.json"];
  */
 export function readRawResultFromZip(zip: ZipEntries): unknown | null {
   let firstJson: unknown | null = null;
-
-  for (const [name, entry] of zip) {
-    const normalized = name.replace(/\\/g, "/");
-    if (normalized === "full.md" || normalized === "markdown.md") {
-      continue;
-    }
-    if (!normalized.endsWith(".json")) {
-      continue;
-    }
+  const priority = (name: string) => {
+    const base = name.replace(/\\/g, "/").split("/").pop()!.toLowerCase();
+    const rank = MIDDLE_JSON_NAMES.indexOf(base);
+    if (rank !== -1) return rank;
+    return base.endsWith("_middle.json")
+      ? MIDDLE_JSON_NAMES.length
+      : MIDDLE_JSON_NAMES.length + 1;
+  };
+  const candidates = [...zip.entries()]
+    .filter(([name]) => /\.json$/i.test(name))
+    .map(([name, entry]) => ({ entry, rank: priority(name) }))
+    .sort((a, b) => a.rank - b.rank);
+  for (const { entry } of candidates) {
     try {
       const parsed = JSON.parse(decodeText(entry.bytes)) as unknown;
+      if (!parsed || typeof parsed !== "object") continue;
       firstJson ??= parsed;
-      if (hasPageBoxData(parsed)) {
-        return parsed;
-      }
+      if (hasPageBoxData(parsed)) return parsed;
     } catch {
-      continue;
-    }
-  }
-
-  for (const candidate of MIDDLE_JSON_NAMES) {
-    const entry = zip.get(candidate);
-    if (!entry) {
-      continue;
-    }
-    try {
-      return JSON.parse(decodeText(entry.bytes)) as unknown;
-    } catch {
-      continue;
+      // A damaged preferred member must not hide usable legacy data.
     }
   }
 
@@ -72,9 +63,11 @@ export function readMarkdownFromZip(zip: ZipEntries): string {
   const entry =
     zip.get("markdown.md") ??
     zip.get("full.md") ??
-    Array.from(zip.entries()).find(([name]) =>
-      name.toLowerCase().endsWith(".md"),
-    )?.[1];
+    [...zip.values()].find(({ name }) =>
+      /(?:^|[\\/])markdown\.md$/i.test(name),
+    ) ??
+    [...zip.values()].find(({ name }) => /(?:^|[\\/])full\.md$/i.test(name)) ??
+    [...zip.values()].find(({ name }) => /\.md$/i.test(name));
   return entry ? decodeText(entry.bytes) : "";
 }
 
@@ -98,6 +91,7 @@ export function getZipImagePath(name: string): string | null {
  * Determine whether raw MinerU JSON contains normalizable page box data.
  */
 export function hasPageBoxData(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
   const raw = value as { pages?: unknown; pdf_info?: unknown };
   const pages = Array.isArray(raw.pages)
     ? raw.pages
@@ -125,6 +119,7 @@ export function hasPageBoxData(value: unknown): boolean {
  * Determine whether a single block carries bbox or poly geometry information.
  */
 export function hasBlockGeometry(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
   const block = value as { bbox?: unknown; poly?: unknown };
   return (
     (Array.isArray(block.bbox) && block.bbox.length >= 4) ||

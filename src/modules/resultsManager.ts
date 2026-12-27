@@ -1,3 +1,5 @@
+import { mapInBatches } from "../utils/concurrency";
+import { STATUS_TAGS } from "./statusTags";
 import { config } from "../../package.json";
 import { createStorage, type StorageAdapter, toNativePath } from "./storage";
 import { syncResultToAgentFolder } from "./agentSync";
@@ -68,118 +70,118 @@ export interface ResultsManagerService {
   syncSelected?(entries: ParsedResultEntry[]): Promise<number>;
 }
 
-const MINERU_TAGS = [
-  "MinerU: Precise ✅",
-  "MinerU: Lite ✅",
-  "MinerU: Layout",
-  "MinerU: Processing ⏳",
-  "MinerU: Failed ❌",
-];
+const MINERU_TAGS = [...Object.values(STATUS_TAGS), "MinerU: Layout"];
 
 export async function scanAllResults(
   deps: ResultsManagerDependencies,
 ): Promise<ParsedResultEntry[]> {
   const statuses = await deps.storage.listParseStatuses();
-  const entries: ParsedResultEntry[] = [];
+  // Migration can load large Markdown files. Keep fewer scans in flight than
+  // the lightweight status reads, and retain input order for tied timestamps.
+  const entries = await mapInBatches(
+    [...statuses],
+    4,
+    async ([dirName, status]): Promise<ParsedResultEntry | undefined> => {
+      const parts = dirName.split("-");
+      if (parts.length !== 2 || !/^\d+$/.test(parts[0])) return;
 
-  for (const [dirName, status] of statuses.entries()) {
-    const parts = dirName.split("-");
-    if (parts.length !== 2) continue;
+      const libraryID = parseInt(parts[0], 10);
+      const key = parts[1];
 
-    const libraryID = parseInt(parts[0], 10);
-    const key = parts[1];
+      if (!Number.isSafeInteger(libraryID) || !key) return;
 
-    if (isNaN(libraryID) || !key) continue;
+      const ref = { libraryID, key };
+      const item = await deps.getItemByLibraryAndKey(libraryID, key);
+      const isOrphan = !item;
 
-    const ref = { libraryID, key };
-    const item = await deps.getItemByLibraryAndKey(libraryID, key);
-    const isOrphan = !item;
+      const preciseManifest = await deps.storage.readManifestSafe(ref);
+      const liteManifest = await deps.storage.readLiteManifestSafe(ref);
 
-    const preciseManifest = await deps.storage.readManifestSafe(ref);
-    const liteManifest = await deps.storage.readLiteManifestSafe(ref);
-
-    // Results stored before 0.12.0 may still embed base64 images in their
-    // Markdown. Migrate them first so the size and Images badge are current.
-    if (status.preciseReady || status.liteReady) {
-      try {
-        await deps.storage.migrateInlineImages?.(ref);
-      } catch {
-        // Best-effort: list the result as it is on disk.
+      // Results stored before 0.12.0 may still embed base64 images in their
+      // Markdown. Migrate them first so the size and Images badge are current.
+      if (status.preciseReady || status.liteReady) {
+        try {
+          await deps.storage.migrateInlineImages?.(ref);
+        } catch {
+          // Best-effort: list the result as it is on disk.
+        }
       }
-    }
 
-    const sizeBytes = await deps.storage.getAttachmentDirSize(ref);
+      const sizeBytes = await deps.storage.getAttachmentDirSize(ref);
 
-    const parsedAt =
-      preciseManifest?.parsedAt || liteManifest?.parsedAt || undefined;
-    const parsedAtMs = parsedAt ? new Date(parsedAt).getTime() : 0;
-    // Item IDs are local to one Zotero database; prefer the item resolved by
-    // libraryID + key so a synced/copied manifest ID cannot hit another item.
-    const attachmentID =
-      item?.id ??
-      (isOrphan
-        ? preciseManifest?.attachmentID || liteManifest?.attachmentID
-        : undefined);
-    const fileName =
-      preciseManifest?.fileName ||
-      liteManifest?.fileName ||
-      item?.getFilename?.() ||
-      item?.attachmentFilename ||
-      "document.pdf";
-    const pdfMtime = preciseManifest?.pdfMtime || liteManifest?.pdfMtime;
+      const parsedAt =
+        preciseManifest?.parsedAt || liteManifest?.parsedAt || undefined;
+      const parsedAtMs = parsedAt ? new Date(parsedAt).getTime() : 0;
+      // Item IDs are local to one Zotero database; prefer the item resolved by
+      // libraryID + key so a synced/copied manifest ID cannot hit another item.
+      const attachmentID =
+        item?.id ??
+        (isOrphan
+          ? preciseManifest?.attachmentID || liteManifest?.attachmentID
+          : undefined);
+      const fileName =
+        preciseManifest?.fileName ||
+        liteManifest?.fileName ||
+        item?.getFilename?.() ||
+        item?.attachmentFilename ||
+        "document.pdf";
+      const pdfMtime = preciseManifest?.pdfMtime || liteManifest?.pdfMtime;
 
-    let title = fileName;
-    const parentID = item?.parentItemID || item?.parentID;
-    if (parentID) {
-      let parent: any;
-      try {
-        parent = await deps.getItemAsync(parentID);
-      } catch {
-        // Ignore load error
+      let title = fileName;
+      const parentID = item?.parentItemID || item?.parentID;
+      if (parentID) {
+        let parent: any;
+        try {
+          parent = await deps.getItemAsync(parentID);
+        } catch {
+          // Ignore load error
+        }
+        if (parent) {
+          title = parent.getField?.("title") || fileName;
+        }
+      } else if (item) {
+        title = item.getField?.("title") || fileName;
       }
-      if (parent) {
-        title = parent.getField?.("title") || fileName;
-      }
-    } else if (item) {
-      title = item.getField?.("title") || fileName;
-    }
 
-    const attachmentDir = deps.storage.getAttachmentDir?.(ref) || "";
+      const attachmentDir = deps.storage.getAttachmentDir?.(ref) || "";
 
-    const contentFlags = status.preciseReady
-      ? await deps.storage.readResultContentFlags(ref)
-      : { hasImages: false, hasBoxes: false };
+      const contentFlags = status.preciseReady
+        ? await deps.storage.readResultContentFlags(ref)
+        : { hasImages: false, hasBoxes: false };
 
-    entries.push({
-      libraryID,
-      key,
-      attachmentKey: key,
-      attachmentID,
-      title,
-      parentTitle: title,
-      fileName,
-      attachmentName: fileName,
-      pdfMtime,
-      parsedAt,
-      parsedAtMs,
-      preciseReady: status.preciseReady,
-      hasPrecise: status.preciseReady,
-      liteReady: status.liteReady,
-      hasLite: status.liteReady,
-      sizeBytes,
-      totalSizeBytes: sizeBytes,
-      isOrphan,
-      attachmentDir,
-      hasImages: contentFlags.hasImages,
-      hasBoxes: contentFlags.hasBoxes,
+      return {
+        libraryID,
+        key,
+        attachmentKey: key,
+        attachmentID,
+        title,
+        parentTitle: title,
+        fileName,
+        attachmentName: fileName,
+        pdfMtime,
+        parsedAt,
+        parsedAtMs,
+        preciseReady: status.preciseReady,
+        hasPrecise: status.preciseReady,
+        liteReady: status.liteReady,
+        hasLite: status.liteReady,
+        sizeBytes,
+        totalSizeBytes: sizeBytes,
+        isOrphan,
+        attachmentDir,
+        hasImages: contentFlags.hasImages,
+        hasBoxes: contentFlags.hasBoxes,
+      };
+    },
+  );
+
+  return entries
+    .filter((entry): entry is ParsedResultEntry => entry !== undefined)
+    .sort((a, b) => {
+      const timeA = a.parsedAt ? new Date(a.parsedAt).getTime() : 0;
+      const timeB = b.parsedAt ? new Date(b.parsedAt).getTime() : 0;
+      return timeB - timeA;
     });
-  }
-
-  return entries.sort((a, b) => {
-    const timeA = a.parsedAt ? new Date(a.parsedAt).getTime() : 0;
-    const timeB = b.parsedAt ? new Date(b.parsedAt).getTime() : 0;
-    return timeB - timeA;
-  });
 }
 
 function isMinerULayoutAttachment(item: any): boolean {
@@ -270,14 +272,28 @@ export async function cleanOrphans(
   entries: ParsedResultEntry[],
   deps: ResultsManagerDependencies,
 ): Promise<number> {
+  return (await cleanOrphansWithSize(entries, deps)).count;
+}
+
+/** The results list is a snapshot. A sync may have restored a missing
+ * attachment while the user was reviewing the confirmation dialog. */
+async function cleanOrphansWithSize(
+  entries: ParsedResultEntry[],
+  deps: ResultsManagerDependencies,
+) {
   let count = 0;
+  let freedBytes = 0;
   for (const entry of entries) {
-    if (entry.isOrphan) {
-      await deleteResultEntry(entry, { removeTags: false }, deps);
-      count++;
-    }
+    if (
+      !entry.isOrphan ||
+      (await deps.getItemByLibraryAndKey(entry.libraryID, entry.key))
+    )
+      continue;
+    await deleteResultEntry(entry, { removeTags: false }, deps);
+    freedBytes += entry.totalSizeBytes || entry.sizeBytes || 0;
+    count++;
   }
-  return count;
+  return { count, freedBytes };
 }
 
 export function createResultsManagerService(
@@ -286,8 +302,8 @@ export function createResultsManagerService(
   const deps: ResultsManagerDependencies = {
     storage,
     async getItemByLibraryAndKey(libraryID, key) {
-      const Zotero = (globalThis as any).Zotero;
-      if (!Zotero?.Items) return undefined;
+      if (typeof Zotero === "undefined" || !Zotero.Items)
+        throw new Error("Zotero library is unavailable");
       const item = Zotero.Items.getByLibraryAndKeyAsync
         ? await Zotero.Items.getByLibraryAndKeyAsync(libraryID, key)
         : Zotero.Items.getByLibraryAndKey(libraryID, key);
@@ -346,18 +362,7 @@ export function createResultsManagerService(
       await deleteResultEntry(entry, options, deps);
       return { freedBytes: entry.totalSizeBytes || entry.sizeBytes || 0 };
     },
-    cleanOrphans: async (entries) => {
-      let count = 0;
-      let freedBytes = 0;
-      for (const entry of entries) {
-        if (entry.isOrphan) {
-          freedBytes += entry.totalSizeBytes || entry.sizeBytes || 0;
-          await deleteResultEntry(entry, { removeTags: false }, deps);
-          count++;
-        }
-      }
-      return { count, freedBytes };
-    },
+    cleanOrphans: (entries) => cleanOrphansWithSize(entries, deps),
     selectItem: async (id) => deps.selectItemInLibrary(id),
     locateItem: async (id) => deps.selectItemInLibrary(id),
     openDataFolder: async (libraryID, key) => {

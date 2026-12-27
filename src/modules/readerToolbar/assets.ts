@@ -108,7 +108,7 @@ export async function loadReaderToolbarIconURI(): Promise<void> {
       createReaderToolbarIconDataURI(await response.text()),
     );
   } catch (error) {
-    emitReaderToolbarDiagnostic(undefined, "MinerU toolbar icon load failed", {
+    emitReaderToolbarDiagnostic("MinerU toolbar icon load failed", {
       error: errorMessage(error),
     });
   }
@@ -130,14 +130,10 @@ export async function loadReaderToolbarModeSVGs(): Promise<void> {
           }
           setReaderToolbarModeIconSVG(mode, await response.text());
         } catch (error) {
-          emitReaderToolbarDiagnostic(
-            undefined,
-            "MinerU toolbar mode icon load failed",
-            {
-              mode,
-              error: errorMessage(error),
-            },
-          );
+          emitReaderToolbarDiagnostic("MinerU toolbar mode icon load failed", {
+            mode,
+            error: errorMessage(error),
+          });
         }
       },
     ),
@@ -173,14 +169,10 @@ export async function loadReaderToolbarActionIconSVG(
     }
     setSVG(await response.text());
   } catch (error) {
-    emitReaderToolbarDiagnostic(
-      undefined,
-      "MinerU toolbar action icon load failed",
-      {
-        action,
-        error: errorMessage(error),
-      },
-    );
+    emitReaderToolbarDiagnostic("MinerU toolbar action icon load failed", {
+      action,
+      error: errorMessage(error),
+    });
   }
 }
 

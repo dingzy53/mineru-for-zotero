@@ -67,7 +67,7 @@ describe("MCP endpoint", function () {
   it("keeps the one-argument init Zotero's server dispatches on", function () {
     const endpoint = new Endpoint();
 
-    assert.lengthOf(endpoint.init, 1);
+    assert.equal(endpoint.init.length, 1);
     assert.deepEqual(endpoint.supportedDataTypes, ["application/json"]);
     assert.isTrue(endpoint.allowRequestsFromUnsafeWebContent);
   });
@@ -89,12 +89,13 @@ describe("MCP endpoint", function () {
   });
 
   it("requires the bearer token", async function () {
-    for (const headers of [
+    const cases: Record<string, string>[] = [
       {},
       { authorization: "Bearer wrong-token-0123456789" },
       { authorization: TOKEN },
       { authorization: `Bearer ${TOKEN}x` },
-    ]) {
+    ];
+    for (const headers of cases) {
       const response = await init(headers);
 
       assert.equal(response.status, 401, JSON.stringify(headers));

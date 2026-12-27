@@ -1,9 +1,11 @@
 import { assert } from "chai";
+import { ensureServerStatusText } from "../src/modules/serverStatus";
 import { version } from "../package.json";
 import {
   createMarkdownQueryEndpoint,
   createMarkdownQueryEndpointClass,
   itemMatchesYear,
+  filterByPdf,
   MARKDOWN_API_VERSION,
   MARKDOWN_ENDPOINT_PATHS,
   resolveSearchCollection,
@@ -117,6 +119,7 @@ describe("markdownApiEndpoint", function () {
   it("surfaces the title-or-creator requirement from the service", async function () {
     setMarkdownApiEnabled(true);
     const endpoint = createMarkdownQueryEndpoint({
+      ...fakeService(),
       async searchByTitle() {
         throw new MarkdownQueryError(
           "invalid-request",
@@ -205,6 +208,7 @@ describe("markdownApiEndpoint", function () {
   it("uses a generic internal-error message for unexpected errors", async function () {
     setMarkdownApiEnabled(true);
     const endpoint = createMarkdownQueryEndpoint({
+      ...fakeService(),
       async searchByTitle() {
         return { candidates: [] };
       },
@@ -428,6 +432,15 @@ describe("markdownApiEndpoint", function () {
     );
   });
 
+  it("fills HTTP reason phrases without replacing host definitions", function () {
+    const codes: Record<number, string> = { 401: "Native" };
+    ensureServerStatusText(codes);
+    ensureServerStatusText(codes);
+    assert.equal(codes[401], "Native");
+    assert.equal(codes[405], "Method Not Allowed");
+    assert.equal(codes[202], "Accepted");
+  });
+
   it("rejects non-POST parse triggers", async function () {
     setMarkdownApiEnabled(true);
     const endpoint = createMarkdownQueryEndpoint(fakeService());
@@ -478,6 +491,42 @@ describe("markdownApiEndpoint", function () {
     assert.propertyVal(submitted, "force", true);
   });
 
+  it("batches child lookups for positive and negative PDF searches", async function () {
+    const item = (id: number, children?: number[], pdf = false) => ({
+      id,
+      isPDFAttachment: () => pdf,
+      isRegularItem: () => !!children,
+      getAttachments: () => {
+        if (!children) throw new Error("Not a parent");
+        return children;
+      },
+    });
+    const items = [
+      item(1, [10, 11]),
+      item(2, []),
+      item(3, undefined, true),
+      item(4, [11]),
+      item(5),
+    ];
+    const batches: number[][] = [];
+    const lookup = async (ids: number[]) => {
+      batches.push(ids);
+      return [item(10, undefined, true), item(11)];
+    };
+    assert.deepEqual(
+      (await filterByPdf(items, true, lookup)).map((i) => i.id),
+      [1, 3],
+    );
+    assert.deepEqual(
+      (await filterByPdf(items, false, lookup)).map((i) => i.id),
+      [2, 4, 5],
+    );
+    assert.deepEqual(batches, [
+      [10, 11],
+      [10, 11],
+    ]);
+  });
+
   describe("collection filter", function () {
     const collections = {
       getByLibraryAndKey: (libraryID: number, key: string) =>
@@ -495,6 +544,31 @@ describe("markdownApiEndpoint", function () {
       assert.equal(
         resolveSearchCollection(1, "reading list", collections).id,
         11,
+      );
+    });
+
+    it("accepts paths from a recursive listing with either kind of parent reference", function () {
+      const tree = {
+        getByLibrary(library: number, recursive?: boolean) {
+          assert.equal(library, 1);
+          assert.isTrue(recursive);
+          return [
+            { id: 1, key: "TOP", name: "Research" },
+            { id: 2, key: "SUB", name: "Reading", parentKey: "TOP" },
+            { id: 3, key: "SUB2", name: "Reading", parentID: 2 },
+          ];
+        },
+      };
+      assert.equal(resolveSearchCollection(1, "research/READING", tree).id, 2);
+      assert.equal(
+        resolveSearchCollection(1, "Research/Reading/Reading", tree).id,
+        3,
+      );
+      assert.equal(resolveSearchCollection(1, "sub2", tree).id, 3);
+      assert.throws(
+        () => resolveSearchCollection(1, "Reading", tree),
+        MarkdownQueryError,
+        /Several collections/,
       );
     });
 

@@ -1,3 +1,4 @@
+import { fakeStorage } from "./fakeStorage";
 import { assert } from "chai";
 import {
   clearTaskCancelled,
@@ -30,6 +31,8 @@ describe("parseManager", function () {
       "7205",
       "7206",
       "7208",
+      "7210",
+      "7211",
     ]) {
       clearTaskCancelled(id);
     }
@@ -431,7 +434,7 @@ describe("parseManager", function () {
       ...baseDependencies(messages),
       storage: {
         ...baseStorage(),
-        hasReadyResult: async (attachment) => attachment.id === 1,
+        hasReadyResult: async (attachment) => attachment.key === "ABC1",
       },
       confirmReparse: async () => {
         confirmCount += 1;
@@ -580,7 +583,7 @@ describe("parseManager", function () {
       },
       storage: {
         ...baseStorage(),
-        hasReadyResult: async (attachment) => attachment.id === 1,
+        hasReadyResult: async (attachment) => attachment.key === "ABC1",
       },
       confirmReparse: async () => "use-existing",
       client: successfulPreciseClient(),
@@ -668,7 +671,7 @@ describe("parseManager", function () {
       ...baseDependencies(messages),
       storage: {
         ...baseStorage(),
-        hasReadyResult: async (attachment) => attachment.id === 1,
+        hasReadyResult: async (attachment) => attachment.key === "ABC1",
       },
       confirmReparse: async () => {
         confirmCount += 1;
@@ -842,7 +845,9 @@ describe("parseManager", function () {
     const manager = createParseManager({
       ...baseDependencies(messages),
       client: undefined,
-      getApiKey: () => "",
+      getApiKey: () => {
+        throw new Error("local parsing must not read the cloud token");
+      },
       getParseSource: () => "local",
       getLocalApiBaseURL: () => "http://127.0.0.1:9000",
       getSaveImages: () => false,
@@ -868,6 +873,26 @@ describe("parseManager", function () {
       localApiBaseURL: "http://127.0.0.1:9000",
       saveImages: false,
     });
+  });
+
+  it("selects only the credential for the configured service", async function () {
+    const used: string[] = [];
+    for (const source of ["local", "online"] as const) {
+      const deps = baseDependencies([]);
+      const manager = createParseManager({
+        ...deps,
+        client: undefined,
+        getApiKey: () => "online-test",
+        getLocalApiKey: () => " local-test ",
+        getParseSource: () => source,
+        createClient: (settings) => {
+          used.push(settings.apiKey);
+          return deps.client!;
+        },
+      });
+      await manager.parseAttachment(pdfAttachment());
+    }
+    assert.deepEqual(used, ["local-test", "online-test"]);
   });
 
   it("stops before network calls when the API Key is missing", async function () {
@@ -1953,6 +1978,48 @@ describe("parseManager", function () {
     assert.equal(chunk?.taskID, "batch-kept");
   });
 
+  it("resumes an uncounted full document without resubmitting or displaying negative pages", async function () {
+    const messages: string[] = [];
+    const details: string[] = [];
+    let submits = 0;
+    let polls = 0;
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      getPdfPageCount: async () => (polls ? 10 : -1),
+      client: {
+        submitPdf: async (_path, options) => {
+          submits++;
+          assert.isUndefined(options?.pageRange);
+          return { taskID: "unknown-length" };
+        },
+        pollTask: async (id) => {
+          assert.equal(id, "unknown-length");
+          if (++polls === 1) throw new MinerURequestError("poll", 401, "test");
+          return { status: "succeeded" };
+        },
+        downloadResult: async () => preciseResultFixture(),
+      },
+    });
+    const attachment = pdfAttachment({ id: 7212 });
+    const unsubscribe = taskStore.subscribe(() =>
+      details.push(taskStore.getTask("7212")?.detail ?? ""),
+    );
+    try {
+      await manager.parseAttachment(attachment);
+      const resume = taskStore.getTask("7212")?.resume;
+      assert.equal(resume?.pageCount, 0);
+      assert.isUndefined(resume?.chunks[0].endPage);
+      assert.include(details, "Uploading full document...");
+      assert.include(details, "Waiting for MinerU to parse...");
+      assert.notInclude(details.join(" "), "-1 pages");
+      await manager.parseAttachment(attachment, { force: true, resume: true });
+      assert.equal(submits, 1);
+      assert.equal(taskStore.getTask("7212")?.status, "succeeded");
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("uses the configured online API timeout", async function () {
     const messages: string[] = [];
     let pollCount = 0;
@@ -2056,6 +2123,60 @@ describe("parseManager", function () {
     assert.equal(writeResultCalls, 0);
     assert.isEmpty(messages);
     assert.equal(taskStore.getTask("7202")?.status, "cancelled");
+  });
+
+  it("does not recreate a cancelled job cleared while its download finishes", async function () {
+    const messages: string[] = [];
+    let writes = 0;
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      storage: {
+        ...baseStorage(),
+        writeResult: async () => {
+          writes++;
+        },
+      },
+      client: {
+        submitPdf: async () => ({ taskID: "cleared-task" }),
+        pollTask: async () => ({ status: "succeeded" }),
+        downloadResult: async () => {
+          markTaskCancelled("7210");
+          await taskStore.updateTaskStatus("7210", "cancelled");
+          await taskStore.clearHistory();
+          return preciseResultFixture();
+        },
+      },
+    });
+    await manager.parseAttachment(pdfAttachment({ id: 7210 }));
+    assert.equal(writes, 0);
+    assert.isEmpty(messages);
+    assert.isUndefined(taskStore.getTask("7210"));
+    assert.isTrue(taskStore.getTasks().every((task) => !!task.id));
+  });
+
+  it("does not restore a cleared task after late submission", async function () {
+    const messages: string[] = [];
+    let polls = 0;
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      client: {
+        submitPdf: async () => {
+          markTaskCancelled("7211");
+          await taskStore.updateTaskStatus("7211", "cancelled");
+          await taskStore.clearHistory();
+          return { taskID: "late-task" };
+        },
+        pollTask: async () => {
+          polls++;
+          return { status: "succeeded" };
+        },
+        downloadResult: async () => preciseResultFixture(),
+      },
+    });
+    await manager.parseAttachment(pdfAttachment({ id: 7211 }));
+    assert.isUndefined(taskStore.getTask("7211"));
+    assert.equal(polls, 0);
+    assert.isEmpty(messages);
   });
 
   it("lets a retry run after a cancellation", async function () {
@@ -2457,27 +2578,11 @@ function baseDependencies(messages: string[]): ParseManagerDependencies {
   };
 }
 
-function baseStorage(): ParseManagerDependencies["storage"] {
+function baseStorage(): NonNullable<ParseManagerDependencies["storage"]> {
   return {
+    ...fakeStorage(),
     getAttachmentDir: () => "TmpD/mineru-copy/attachments/12-ABC123",
-    hasReadyResult: async () => false,
-    hasLiteResult: async () => false,
-    readParseStatus: async () => ({
-      preciseReady: false,
-      liteReady: false,
-    }),
-    listParseStatuses: async () => new Map(),
-    readManifest: async () => {
-      throw new Error("not needed");
-    },
-    readMarkdown: async () => "",
-    readPreferredMarkdown: async () => "",
     readBoxes: async () => normalizedBoxes,
-    writeResult: async () => {},
-    writeFailedResult: async () => {},
-    writeLiteResult: async () => {},
-    countReadyResults: async () => 0,
-    openDataFolder: async () => {},
   };
 }
 

@@ -13,6 +13,19 @@ export type ParseSource = "online" | "local";
 export type ParseMode = "precise" | "lite";
 export type ParseTier = "flash" | "basic" | "standard" | "advanced";
 
+export type FormulaCopyAction = "menu" | "with-dollar" | "without-dollar";
+
+export function getFormulaCopyAction(): FormulaCopyAction {
+  const action = getPref("formulaCopyAction");
+  return action === "with-dollar" || action === "without-dollar"
+    ? action
+    : "menu";
+}
+
+export function setFormulaCopyAction(action: FormulaCopyAction): void {
+  setPref("formulaCopyAction", action);
+}
+
 const PARSE_TIERS: ParseTier[] = ["flash", "basic", "standard", "advanced"];
 
 /**
@@ -35,6 +48,15 @@ export function setPref<K extends keyof PluginPrefsMap>(
   value: PluginPrefsMap[K],
 ) {
   return Zotero.Prefs.set(`${PREFS_PREFIX}.${key}`, value, true);
+}
+
+export function getLocalApiKey(): string {
+  const value = getPref("localApiKey");
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function setLocalApiKey(value: string) {
+  return setPref("localApiKey", value);
 }
 
 export function getApiKey(): string {

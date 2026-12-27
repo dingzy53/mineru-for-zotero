@@ -18,6 +18,7 @@ export type MergedParseResult =
       rawResult: unknown;
       markdown: string;
       images: MinerUImageFile[];
+      chunkPageCounts?: number[];
       _mergedBoxes: NormalizedBox[];
     };
 
@@ -53,44 +54,78 @@ export function mergeChunkResults(
     };
   }
 
-  let mergedMarkdown = "";
-  const mergedImages: MinerUImageFile[] = [];
-  const rawResults: unknown[] = [];
-  const mergedBoxes: NormalizedBox[] = [];
-  let pageOffset = 0;
-
-  for (let index = 0; index < results.length; index++) {
-    const result = results[index];
-    rawResults.push(result.rawResult);
-
-    let markdown = result.markdown;
-    const images = result.images || [];
-    for (const image of images) {
-      const oldPath = image.path;
-      const newPath = `part${index}_${oldPath.replace("images/", "")}`;
-      image.path = `images/${newPath}`;
-      markdown = markdown.split(oldPath).join(image.path);
-    }
-    mergedImages.push(...images);
-    mergedMarkdown +=
-      markdown + (index < results.length - 1 ? "\n\n---\n\n" : "");
-
-    const boxes = normalizeMinerUBoxes(result.rawResult);
-    const rawIndexOffset = mergedBoxes.length;
-    for (const box of boxes) {
-      box.page += pageOffset;
-      box.rawIndex += rawIndexOffset;
-    }
-    mergedBoxes.push(...boxes);
-
-    pageOffset += result._chunkPageCount || 200;
-  }
-
+  const rawResult = results.map((result) => result.rawResult);
+  const chunkPageCounts = results.map((result) =>
+    pageCount(result._chunkPageCount),
+  );
   return {
     kind: "precise",
-    rawResult: rawResults,
-    markdown: mergedMarkdown,
-    images: mergedImages,
-    _mergedBoxes: mergedBoxes,
+    rawResult,
+    chunkPageCounts,
+    markdown: results
+      .map((result, index) => rewriteImageLinks(result.markdown, index))
+      .join("\n\n---\n\n"),
+    images: results.flatMap((result, index) =>
+      (result.images ?? []).map((image) => ({
+        ...image,
+        path: partPath(image.path, index),
+      })),
+    ),
+    _mergedBoxes: normalizeStoredBoxes(rawResult, chunkPageCounts),
   };
+}
+
+/** Older result folders always split after 200 pages. */
+function pageCount(value?: number): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : 200;
+}
+
+function partPath(path: string, index: number): string {
+  return `part${index}_${path.replace(/^(?:\.\/)?(?:images\/)?/, "")}`;
+}
+
+// Match image destinations once per chunk. Substring replacements corrupt
+// unrelated files such as 11.jpg when the archive also includes 1.jpg.
+function rewriteImageLinks(text: string, index: number): string {
+  return text.replace(
+    /(!\[[^\]\n]*\]\(\s*<?|<img\b[^>]*?\ssrc\s*=\s*["'])([^"'<>\s)]+)/gi,
+    (match: string, prefix: string, path: string) =>
+      /^(?:\.\/)?(?:images\/)?[^/:?#]+(?:\/[^/:?#]+)*\.(?:png|jpe?g|gif|webp|bmp|svg|tiff?)(?:[?#].*)?$/i.test(
+        path,
+      )
+        ? `${prefix}images/${partPath(path, index)}`
+        : match,
+  );
+}
+
+/** Rebuild initial and cached boxes from the same unmodified chunk payloads. */
+export function normalizeStoredBoxes(
+  raw: unknown,
+  chunkPageCounts?: number[],
+): NormalizedBox[] {
+  if (!Array.isArray(raw)) return normalizeMinerUBoxes(raw);
+  const merged: NormalizedBox[] = [];
+  let pageOffset = 0;
+  for (const [index, chunk] of raw.entries()) {
+    if (chunk != null) {
+      for (const box of normalizeMinerUBoxes(chunk)) {
+        box.page += pageOffset;
+        box.rawIndex = merged.length;
+        if (box.cropStem) box.cropStem = partPath(box.cropStem, index);
+        if (box.imagePath) box.imagePath = partPath(box.imagePath, index);
+        box.markdown = rewriteImageLinks(box.markdown, index);
+        if (box.tableFormats) {
+          for (const key of ["markdown", "html"] as const) {
+            const text = box.tableFormats[key];
+            if (text) box.tableFormats[key] = rewriteImageLinks(text, index);
+          }
+        }
+        merged.push(box);
+      }
+    }
+    pageOffset += pageCount(chunkPageCounts?.[index]);
+  }
+  return merged;
 }

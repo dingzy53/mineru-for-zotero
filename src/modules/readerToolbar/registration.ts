@@ -23,12 +23,10 @@ const panelStore = createReaderToolbarPanelStore();
 /** Registers MinerU toolbar button integration for a Zotero main window. */
 export async function registerReaderToolbar(
   win: _ZoteroTypes.MainWindow,
+  isCurrent: () => boolean = () => !win.closed,
 ): Promise<void> {
   await ensureReaderToolbarAssetsLoaded();
-
-  win.MozXULElement.insertFTLIfNeeded(
-    `${addon.data.config.addonRef}-mainWindow.ftl`,
-  );
+  if (!isCurrent()) return;
 
   addon.data.readerToolbar ??= {
     windows: new WeakMap<Window, WindowToolbarRegistration>(),
@@ -53,6 +51,7 @@ export function unregisterReaderToolbar(win?: Window): void {
 
   if (win && registration.registeredWindows.has(win)) {
     registration.windows.get(win)?.cleanup();
+    registration.windows.delete(win);
     registration.registeredWindows.delete(win);
   }
 
@@ -78,10 +77,20 @@ export function registerReaderToolbarWindow(
   store: ReaderToolbarPanelStore = panelStore,
 ): WindowToolbarRegistration {
   let timer = 0;
+  let pending: number | undefined;
   let destroyed = false;
-  // Resynchronize toolbar bindings after Zotero modifies the reader toolbar DOM.
+  const sync = () => {
+    if (pending !== undefined) {
+      win.clearTimeout(pending);
+      pending = undefined;
+    }
+    if (!destroyed) syncWindowToolbar(win, store);
+  };
+  // Zotero mutates the main document for item lists and sidebars too. Bound
+  // the scan rate without postponing it indefinitely during continuous edits.
   const observer = new win.MutationObserver(() => {
-    syncWindowToolbar(win, store);
+    if (!destroyed && pending === undefined)
+      pending = win.setTimeout(sync, 100);
   });
 
   /** Observes reader DOM mutations to identify toolbar insertion anchors. */
@@ -94,16 +103,18 @@ export function registerReaderToolbarWindow(
       subtree: true,
     });
     syncWindowToolbar(win, store);
-    // Periodically capture reader lifecycle changes not surfaced via DOM mutations.
-    timer = win.setInterval(() => {
-      syncWindowToolbar(win, store);
-    }, 500);
+    // Iframe changes can be invisible to the main document's observer.
+    timer = win.setInterval(sync, 1000);
   };
 
   /** Stops observers, timers, and bindings held for this window. */
   const stop = () => {
     destroyed = true;
     observer.disconnect();
+    if (pending !== undefined) {
+      win.clearTimeout(pending);
+      pending = undefined;
+    }
     if (timer) {
       win.clearInterval(timer);
       timer = 0;

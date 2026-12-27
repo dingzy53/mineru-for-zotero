@@ -1,3 +1,5 @@
+import { collectionPaths, type SearchCollection } from "./collections";
+import { ensureServerStatusText } from "../serverStatus";
 import { version as pluginVersion } from "../../../package.json";
 import { getMarkdownApiEnabled } from "../../utils/prefs";
 import { getMinerUStorageRoot } from "../storageLocation";
@@ -14,7 +16,7 @@ interface MarkdownEndpointRequest {
   method: "GET" | "POST";
   pathname: string;
   searchParams?: URLSearchParams;
-  query: Record<string, string>;
+  query?: Record<string, string>;
   headers: Record<string, string>;
   data: unknown;
 }
@@ -64,6 +66,7 @@ export function getMarkdownQueryService(): MarkdownQueryService {
  * the `apiEnabled` preference.
  */
 export function registerMarkdownQueryApiEndpoint(): void {
+  ensureServerStatusText();
   const EndpointClass = createMarkdownQueryEndpointClass(
     getMarkdownQueryService(),
   );
@@ -270,17 +273,10 @@ async function searchItems(input: ItemSearchInput): Promise<ZoteroItemLike[]> {
       return added.startsWith(sinceDate) || added >= sinceDate;
     });
   }
-  if (input.hasPdf) {
-    const itemAttachments = await Promise.all(
-      items.map(async (item) => {
-        if (item.isPDFAttachment()) return { item, hasPdf: true };
-        const attIds = item.getAttachments(false);
-        if (!attIds || attIds.length === 0) return { item, hasPdf: false };
-        const atts = await Zotero.Items.getAsync(attIds);
-        return { item, hasPdf: atts.some((a) => a.isPDFAttachment()) };
-      }),
+  if (input.hasPdf !== undefined) {
+    items = await filterByPdf(items, input.hasPdf, (ids) =>
+      Zotero.Items.getAsync(ids),
     );
-    items = itemAttachments.filter((x) => x.hasPdf).map((x) => x.item);
   }
 
   if (input.sortBy) {
@@ -311,10 +307,35 @@ async function searchItems(input: ItemSearchInput): Promise<ZoteroItemLike[]> {
   return items;
 }
 
-interface SearchCollection {
-  id: number;
-  key: string;
-  name?: string;
+/** Fetch child attachments in one batch. getAttachments throws on
+ * standalone attachments, including non-PDF ones returned by search. */
+export async function filterByPdf<
+  T extends Pick<
+    Zotero.Item,
+    "isPDFAttachment" | "isRegularItem" | "getAttachments"
+  >,
+>(
+  items: T[],
+  hasPdf: boolean,
+  fetch: (
+    ids: number[],
+  ) => Promise<Array<Pick<Zotero.Item, "id" | "isPDFAttachment">>>,
+): Promise<T[]> {
+  const children = items.map((item) =>
+    item.isRegularItem() ? item.getAttachments(false) : [],
+  );
+  const ids = [...new Set(children.flat())];
+  const attachments = ids.length ? await fetch(ids) : [];
+  const pdfIDs = new Set(
+    attachments
+      .filter((child) => child.isPDFAttachment())
+      .map((child) => child.id),
+  );
+  return items.filter(
+    (item, i) =>
+      (item.isPDFAttachment() || children[i].some((id) => pdfIDs.has(id))) ===
+      hasPdf,
+  );
 }
 
 /** The parts of `Zotero.Collections` used to resolve a collection filter. */
@@ -323,11 +344,11 @@ export interface SearchCollectionLookup {
     libraryID: number,
     key: string,
   ): SearchCollection | false | undefined;
-  getByLibrary?(libraryID: number): SearchCollection[];
+  getByLibrary?(libraryID: number, recursive?: boolean): SearchCollection[];
 }
 
 /**
- * Resolve the `collection` search filter by key or case-insensitive name.
+ * Resolve the `collection` search filter by key, full path or unambiguous name.
  *
  * An unknown collection is an error: dropping the filter would silently
  * search the whole library and present those items as the folder's contents.
@@ -346,15 +367,25 @@ export function resolveSearchCollection(
   if (byKey) {
     return byKey;
   }
-  const all = collections?.getByLibrary?.(libraryID);
-  const target = collectionParam.toLowerCase();
-  const byName = (Array.isArray(all) ? all : []).find(
-    (collection) =>
-      String(collection.key).toLowerCase() === target ||
-      String(collection.name).toLowerCase() === target,
+  const all = collections?.getByLibrary?.(libraryID, true) ?? [];
+  const target = collectionParam.trim().toLowerCase();
+  const keyMatch = all.find((col) => col.key.toLowerCase() === target);
+  if (keyMatch) return keyMatch;
+
+  const pathOf = collectionPaths(all);
+  const matches = all.filter(
+    (col) =>
+      col.name?.toLowerCase() === target ||
+      (target.includes("/") && pathOf(col).toLowerCase() === target),
   );
-  if (byName) {
-    return byName;
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    throw new MarkdownQueryError(
+      "ambiguous-collection",
+      400,
+      `Several collections match "${collectionParam}". Use a collection key or full path.`,
+      matches.map((col) => ({ key: col.key, path: pathOf(col) })),
+    );
   }
   throw new MarkdownQueryError(
     "collection-not-found",
@@ -398,7 +429,7 @@ function getQuery(options: MarkdownEndpointRequest): Record<string, string> {
   if (options.searchParams) {
     return Object.fromEntries(options.searchParams.entries());
   }
-  return options.query;
+  return options.query ?? {};
 }
 
 /**
@@ -528,7 +559,13 @@ function parseOptionalBoolean(value: string | undefined): boolean | undefined {
   if (text === undefined) {
     return undefined;
   }
-  return text === "true" || text === "1";
+  if (text === "true" || text === "1") return true;
+  if (text === "false" || text === "0") return false;
+  throw new MarkdownQueryError(
+    "invalid-request",
+    400,
+    "Expected true, false, 1 or 0",
+  );
 }
 
 /**

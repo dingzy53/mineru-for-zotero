@@ -310,6 +310,9 @@ describe("markdownQueryService", function () {
     const deps = createMarkdownQueryService({
       items: fakeItems([]),
       storage: {
+        async readBoxes() {
+          return [];
+        },
         async readPreferredMarkdown() {
           return "# X";
         },
@@ -343,6 +346,9 @@ describe("markdownQueryService", function () {
     const deps = createMarkdownQueryService({
       items: fakeItems([]),
       storage: {
+        async readBoxes() {
+          return [];
+        },
         async readPreferredMarkdown() {
           return "# X";
         },
@@ -356,6 +362,10 @@ describe("markdownQueryService", function () {
     await assertRejectsCode(
       () => deps.searchByTitle({ libraryID: 1 }),
       "invalid-request",
+    );
+    assert.deepEqual(
+      await deps.searchByTitle({ libraryID: 1, hasPdf: false }),
+      { candidates: [] },
     );
   });
 
@@ -604,6 +614,10 @@ describe("markdownQueryService", function () {
           return ready[ref.key] ?? { preciseReady: false, liteReady: false };
         },
       },
+      getCollections: () => [
+        { id: 1, libraryID: 1, key: "ROOT", name: "UGRP" },
+        { id: 2, libraryID: 1, key: "SUB", name: "Reading", parentID: 1 },
+      ],
       getTasks: () =>
         [
           { attachment: { libraryID: 1, key: "PDFC" }, status: "running" },
@@ -615,12 +629,14 @@ describe("markdownQueryService", function () {
 
     const status = await service.getCollectionStatus({
       libraryID: 1,
-      collection: "UGRP",
+      collection: "UGRP/Reading",
       includeSubcollections: true,
     });
 
+    assert.equal(status.collectionKey, "SUB");
+    assert.equal(status.collectionName, "Reading");
     assert.deepEqual(searches, [
-      { libraryID: 1, collection: "UGRP", includeSubcollections: true },
+      { libraryID: 1, collection: "UGRP/Reading", includeSubcollections: true },
     ]);
     assert.deepEqual(status.totals, {
       items: 5,
@@ -787,7 +803,17 @@ describe("markdownQueryService", function () {
         return `@article{paper${exports}}`;
       },
     });
-    const query = { libraryID: 1, key: "BIBPDF", granularity: "headings" };
+    const query = {
+      libraryID: 1,
+      key: "BIBPDF",
+      granularity: "headings",
+    } as const;
+    const outline = await service.queryMarkdown({
+      ...query,
+      includeBibTeX: false,
+    });
+    assert.notProperty(outline, "bibtex");
+    assert.equal(exports, 0);
 
     const first = (await service.queryMarkdown(
       query as Parameters<typeof service.queryMarkdown>[0],
@@ -995,7 +1021,7 @@ function fakeItem(input: {
     },
     getAttachments: () => input.attachments ?? [],
     getBestAttachments: async () => input.bestAttachments ?? [],
-    ...(input.creators ? { getCreators: () => input.creators } : {}),
+    ...(input.creators ? { getCreators: () => input.creators ?? [] } : {}),
   };
 }
 

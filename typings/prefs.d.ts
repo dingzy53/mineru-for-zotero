@@ -8,6 +8,7 @@ declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
       "apiKey": string;
+      "localApiKey": string;
       "parseSource": string;
       "parseTier": string;
       "localApiBaseURL": string;
@@ -16,6 +17,7 @@ declare namespace _ZoteroTypes {
       "mcpEnabled": boolean;
       "mcpToken": string;
       "saveImages": boolean;
+      "formulaCopyAction": string;
       "syncFolder": string;
       "autoParsePageLimit": number;
       "statusTags": boolean;

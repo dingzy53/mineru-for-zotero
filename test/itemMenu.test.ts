@@ -98,7 +98,8 @@ describe("itemMenu", function () {
   });
 
   it("hides the trailing custom-menu separator when the command is hidden", function () {
-    const doc = document.implementation.createHTMLDocument("");
+    const doc =
+      Zotero.getMainWindow().document.implementation.createHTMLDocument("");
     const popup = doc.createElement("menupopup");
     const separator = doc.createElement("menuseparator");
     const menuElem = doc.createElement("menuitem");

@@ -40,7 +40,7 @@ describe("parseMerge", function () {
         {
           markdown: "![A](images/a.png)",
           rawResult: { ok: 1 },
-          images: [{ path: "images/a.png", bytes: new Uint8Array([1]) }],
+          images: [{ path: "a.png", bytes: new Uint8Array([1]) }],
         },
         {
           markdown: "![B](images/b.png)",
@@ -55,10 +55,70 @@ describe("parseMerge", function () {
     if (merged.kind !== "precise") return;
     assert.deepEqual(
       merged.images.map((image) => image.path),
-      ["images/part0_a.png", "images/part1_b.png"],
+      ["part0_a.png", "part1_b.png"],
     );
     assert.include(merged.markdown, "images/part0_a.png");
     assert.include(merged.markdown, "images/part1_b.png");
+  });
+
+  it("does not mutate chunks or rewrite prose, remote links or other filenames", function () {
+    const markdown =
+      '1.jpg ![](images/11.jpg "Title") <img src="./images/1.jpg"> ![](https://example.org/1.jpg)';
+    const images = ["1.jpg", "11.jpg"].map((path) => ({
+      path,
+      bytes: new Uint8Array(1),
+    }));
+    const rawResult = {
+      pages: [
+        {
+          page_idx: 0,
+          blocks: [
+            {
+              type: "image",
+              image_path: "images/1.jpg",
+              bbox: [0, 0, 1, 1],
+              markdown,
+            },
+          ],
+        },
+      ],
+    };
+    const chunk = { markdown, images, rawResult, _chunkPageCount: 4 };
+    const merged = mergeChunkResults([chunk, chunk], "precise");
+    assert.equal(merged.kind, "precise");
+    if (merged.kind !== "precise") return;
+    assert.deepEqual(merged.chunkPageCounts, [4, 4]);
+    assert.equal(images[0].path, "1.jpg");
+    assert.deepEqual(
+      merged.images.map((image) => image.path),
+      ["part0_1.jpg", "part0_11.jpg", "part1_1.jpg", "part1_11.jpg"],
+    );
+    const expected =
+      '1.jpg ![](images/part1_11.jpg "Title") <img src="images/part1_1.jpg"> ![](https://example.org/1.jpg)';
+    assert.include(merged.markdown, expected);
+    assert.equal(merged._mergedBoxes[1].imagePath, "part1_1.jpg");
+    assert.equal(merged._mergedBoxes[1].markdown, expected);
+    assert.notInclude(merged.markdown, "images/images/");
+  });
+
+  it("preserves chunk-local crop stems when offsetting box pages", function () {
+    const chunk = {
+      markdown: "",
+      rawResult: {
+        schema: "docvortex.middle",
+        pages: [
+          {
+            page_idx: 1,
+            blocks: [{ type: "image", index: 3, bbox: [0, 0, 1, 1] }],
+          },
+        ],
+      },
+    };
+    const merged = mergeChunkResults([chunk, chunk], "precise");
+    if (merged.kind !== "precise")
+      return assert.fail("Expected precise result");
+    assert.equal(merged._mergedBoxes[1].cropStem, "part1_page_1_image_3");
+    assert.equal(merged._mergedBoxes[1].page, 202);
   });
 
   it("offsets box pages of later chunks by preceding page counts", function () {
