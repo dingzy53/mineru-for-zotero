@@ -271,17 +271,10 @@ async function searchItems(input: ItemSearchInput): Promise<ZoteroItemLike[]> {
       return added.startsWith(sinceDate) || added >= sinceDate;
     });
   }
-  if (input.hasPdf) {
-    const itemAttachments = await Promise.all(
-      items.map(async (item) => {
-        if (item.isPDFAttachment()) return { item, hasPdf: true };
-        const attIds = item.getAttachments(false);
-        if (!attIds || attIds.length === 0) return { item, hasPdf: false };
-        const atts = await Zotero.Items.getAsync(attIds);
-        return { item, hasPdf: atts.some((a) => a.isPDFAttachment()) };
-      }),
+  if (input.hasPdf !== undefined) {
+    items = await filterByPdf(items, input.hasPdf, (ids) =>
+      Zotero.Items.getAsync(ids),
     );
-    items = itemAttachments.filter((x) => x.hasPdf).map((x) => x.item);
   }
 
   if (input.sortBy) {
@@ -310,6 +303,37 @@ async function searchItems(input: ItemSearchInput): Promise<ZoteroItemLike[]> {
     items = items.slice(0, input.limit);
   }
   return items;
+}
+
+/** Fetch child attachments in one batch. getAttachments throws on
+ * standalone attachments, including non-PDF ones returned by search. */
+export async function filterByPdf<
+  T extends Pick<
+    Zotero.Item,
+    "isPDFAttachment" | "isRegularItem" | "getAttachments"
+  >,
+>(
+  items: T[],
+  hasPdf: boolean,
+  fetch: (
+    ids: number[],
+  ) => Promise<Array<Pick<Zotero.Item, "id" | "isPDFAttachment">>>,
+): Promise<T[]> {
+  const children = items.map((item) =>
+    item.isRegularItem() ? item.getAttachments(false) : [],
+  );
+  const ids = [...new Set(children.flat())];
+  const attachments = ids.length ? await fetch(ids) : [];
+  const pdfIDs = new Set(
+    attachments
+      .filter((child) => child.isPDFAttachment())
+      .map((child) => child.id),
+  );
+  return items.filter(
+    (item, i) =>
+      (item.isPDFAttachment() || children[i].some((id) => pdfIDs.has(id))) ===
+      hasPdf,
+  );
 }
 
 /** The parts of `Zotero.Collections` used to resolve a collection filter. */
@@ -533,7 +557,13 @@ function parseOptionalBoolean(value: string | undefined): boolean | undefined {
   if (text === undefined) {
     return undefined;
   }
-  return text === "true" || text === "1";
+  if (text === "true" || text === "1") return true;
+  if (text === "false" || text === "0") return false;
+  throw new MarkdownQueryError(
+    "invalid-request",
+    400,
+    "Expected true, false, 1 or 0",
+  );
 }
 
 /**

@@ -314,7 +314,7 @@ Common parameters:
 | `doi`                   | `search`                                                       | DOI substring to match.                                                    |
 | `itemType`              | `search`                                                       | Item type filter (e.g. `journalArticle`, `conferencePaper`).               |
 | `since`                 | `search`                                                       | Date added filter (`YYYY-MM-DD`).                                          |
-| `hasPdf`                | `search`                                                       | Filter items that have at least one PDF attachment (`true`).               |
+| `hasPdf`                | `search`                                                       | Filter for items with a PDF (`true`) or without one (`false`).             |
 | `parsedOnly`            | `search`                                                       | Filter items with ready MinerU parse results (`true`).                     |
 | `sortBy`                | `search`                                                       | Sort by `dateAdded`, `dateModified`, `title`, or `year`.                   |
 | `sortOrder`             | `search`                                                       | Sort direction (`asc` or `desc`).                                          |

@@ -4,6 +4,7 @@ import {
   createMarkdownQueryEndpoint,
   createMarkdownQueryEndpointClass,
   itemMatchesYear,
+  filterByPdf,
   MARKDOWN_API_VERSION,
   MARKDOWN_ENDPOINT_PATHS,
   resolveSearchCollection,
@@ -476,6 +477,42 @@ describe("markdownApiEndpoint", function () {
       }),
     );
     assert.propertyVal(submitted, "force", true);
+  });
+
+  it("batches child lookups for positive and negative PDF searches", async function () {
+    const item = (id: number, children?: number[], pdf = false) => ({
+      id,
+      isPDFAttachment: () => pdf,
+      isRegularItem: () => !!children,
+      getAttachments: () => {
+        if (!children) throw new Error("Not a parent");
+        return children;
+      },
+    });
+    const items = [
+      item(1, [10, 11]),
+      item(2, []),
+      item(3, undefined, true),
+      item(4, [11]),
+      item(5),
+    ];
+    const batches: number[][] = [];
+    const lookup = async (ids: number[]) => {
+      batches.push(ids);
+      return [item(10, undefined, true), item(11)];
+    };
+    assert.deepEqual(
+      (await filterByPdf(items, true, lookup)).map((i) => i.id),
+      [1, 3],
+    );
+    assert.deepEqual(
+      (await filterByPdf(items, false, lookup)).map((i) => i.id),
+      [2, 4, 5],
+    );
+    assert.deepEqual(batches, [
+      [10, 11],
+      [10, 11],
+    ]);
   });
 
   describe("collection filter", function () {

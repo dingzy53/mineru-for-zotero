@@ -285,6 +285,20 @@ describe("MCP tools", function () {
     );
   });
 
+  it("passes has_pdf false as a standalone filter", async function () {
+    const calls: Calls = [];
+    await text(
+      "mineru_search_items",
+      { has_pdf: false },
+      { searchByTitle: () => ({ candidates: [] }) },
+      calls,
+    );
+    assert.deepInclude(calls, [
+      "searchByTitle",
+      { libraryID: 1, hasPdf: false, limit: 20 },
+    ]);
+  });
+
   it("rejects a search without filters or with a malformed year", async function () {
     assert.match(
       await failure("mineru_search_items", { limit: 5, sort_by: "title" }),

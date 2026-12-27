@@ -202,7 +202,11 @@ export const TOOLS: ToolDef[] = [
           type: "string",
           description: "Only items added on or after this date (YYYY-MM-DD).",
         },
-        has_pdf: { type: "boolean", description: "Only items with a PDF." },
+        has_pdf: {
+          type: "boolean",
+          description:
+            "True for items with a PDF, false for those without one.",
+        },
         parsed_only: {
           type: "boolean",
           description: "Only items with a parse result that can be read.",
@@ -237,9 +241,11 @@ export const TOOLS: ToolDef[] = [
         sortOrder: args.sort_order,
       };
       const { sortBy: _sortBy, sortOrder: _sortOrder, ...criteria } = filters;
-      const hasCriteria = Object.values(criteria).some((value) =>
-        typeof value === "string" ? value.trim().length > 0 : Boolean(value),
-      );
+      const hasCriteria =
+        args.has_pdf !== undefined ||
+        Object.values(criteria).some((value) =>
+          typeof value === "string" ? value.trim().length > 0 : Boolean(value),
+        );
       if (!hasCriteria) {
         throw new ToolError(
           "Give at least one filter (title, creator, year, collection, tag, …). To list a whole collection use mineru_collection_status.",
