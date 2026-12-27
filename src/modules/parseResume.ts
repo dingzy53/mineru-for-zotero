@@ -74,13 +74,14 @@ export async function persistTaskResume(
 ): Promise<void> {
   task.resume = resume;
   const current = taskStore.getTask(task.id);
+  if (!current) return;
   const completed = resume.chunks.filter(
     (chunk) => chunk.status === "succeeded",
   ).length;
   // A cancelled or failed record must not be rewritten as running by a late
   // resume write, otherwise the next poll tick would overwrite the cancel.
   const status =
-    current?.status === "failed" || current?.status === "cancelled"
+    current.status === "failed" || current.status === "cancelled"
       ? current.status
       : "running";
   await taskStore.upsertTask({
@@ -89,15 +90,15 @@ export async function persistTaskResume(
     resume,
     status,
     progress: Math.round((completed / resume.chunks.length) * 100),
-    error: status === "running" ? undefined : current?.error,
+    error: status === "running" ? undefined : current.error,
   });
 }
 export async function updateTaskDetail(
   id: string,
-  detail: string,
+  detail: string | undefined,
 ): Promise<void> {
   const current = taskStore.getTask(id);
-  if (!current) {
+  if (!current || current.status !== "running") {
     return;
   }
   await taskStore.upsertTask({ ...current, detail });

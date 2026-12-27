@@ -122,7 +122,7 @@ export function clearTaskCancelled(taskID: string): void {
  * boundary instead of finishing and overwriting the cancelled state.
  */
 function throwIfCancelled(taskID: string): void {
-  if (isTaskCancelled(taskID)) {
+  if (isTaskAborted(taskID)) {
     throw new MinerUTaskCancelledError();
   }
 }
@@ -131,9 +131,11 @@ function throwIfCancelled(taskID: string): void {
  * Abort predicate for the poll and download loops: true once the user
  * cancelled the task, either through this session or through the task record.
  */
-function isTaskAborted(attachment: Zotero.Item): boolean {
-  const id = String(attachment.id);
-  return isTaskCancelled(id) || taskStore.getTask(id)?.status === "cancelled";
+function isTaskAborted(id: string): boolean {
+  // The task is registered before these checks. A missing record means
+  // history was cleared while an asynchronous operation was finishing.
+  const task = taskStore.getTask(id);
+  return !task || isTaskCancelled(id) || task.status === "cancelled";
 }
 
 export interface ParseManagerDependencies {
@@ -797,22 +799,24 @@ async function runParseAttachment(
     existingTask.resume.pdfMtime === attachmentRef.mtime &&
     (source !== "local" ||
       existingTask.resume.localApiBaseURL === localApiBaseURL);
-  const task: TaskRecord = canResume
-    ? {
-        ...existingTask!,
-        status: "running",
-        error: undefined,
-        detail: "Resuming saved MinerU task...",
-      }
-    : {
-        id: String(attachment.id),
-        attachment: attachmentRef,
-        title: attachmentTitle as string,
-        status: "running",
-        progress: 0,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
+  if (isTaskCancelled(attachmentTaskID)) return;
+  const task: TaskRecord =
+    canResume && existingTask
+      ? {
+          ...existingTask,
+          status: "running",
+          error: undefined,
+          detail: "Resuming saved MinerU task...",
+        }
+      : {
+          id: String(attachment.id),
+          attachment: attachmentRef,
+          title: attachmentTitle as string,
+          status: "running",
+          progress: 0,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
 
   // Register in TaskStore before any remote request. Resume metadata is added
   // after page counting and then persisted before the first chunk submission.
@@ -831,6 +835,7 @@ async function runParseAttachment(
     const pageCount = dependencies.getPdfPageCount
       ? await dependencies.getPdfPageCount(filePath)
       : await getPdfPageCount(filePath);
+    throwIfCancelled(attachmentTaskID);
     const CHUNK_SIZE = CHUNK_PAGE_LIMIT;
     const chunks = Math.max(1, Math.ceil(pageCount / CHUNK_SIZE));
     const resume = createTaskResume(
@@ -925,7 +930,7 @@ async function runParseAttachment(
           taskID,
           dependencies.delay,
           getPollTimeoutMs(source, dependencies),
-          () => isTaskAborted(attachment),
+          () => isTaskAborted(attachmentTaskID),
           source,
           dependencies.log,
           async (attempt, waitMs) =>
@@ -957,7 +962,7 @@ async function runParseAttachment(
                 seconds: String(Math.ceil(waitMs / 1000)),
               }),
             ),
-          () => isTaskAborted(attachment),
+          () => isTaskAborted(attachmentTaskID),
         );
       };
 
@@ -1027,6 +1032,7 @@ async function runParseAttachment(
         }
         throw error;
       }
+      throwIfCancelled(attachmentTaskID);
       res._chunkPageCount = split ? endPage - startPage + 1 : pageCount;
 
       // The cache is written before the chunk is marked succeeded. If the
@@ -1050,10 +1056,8 @@ async function runParseAttachment(
       );
     }
 
-    await taskStore.upsertTask({
-      ...taskStore.getTask(String(attachment.id))!,
-      detail: undefined,
-    });
+    throwIfCancelled(attachmentTaskID);
+    await updateTaskDetail(attachmentTaskID, undefined);
     const mergeMode: ParseMode = results.every(
       (entry) => entry && entry.rawResult != null,
     )

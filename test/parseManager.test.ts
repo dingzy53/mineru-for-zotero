@@ -30,6 +30,8 @@ describe("parseManager", function () {
       "7205",
       "7206",
       "7208",
+      "7210",
+      "7211",
     ]) {
       clearTaskCancelled(id);
     }
@@ -2056,6 +2058,60 @@ describe("parseManager", function () {
     assert.equal(writeResultCalls, 0);
     assert.isEmpty(messages);
     assert.equal(taskStore.getTask("7202")?.status, "cancelled");
+  });
+
+  it("does not recreate a cancelled job cleared while its download finishes", async function () {
+    const messages: string[] = [];
+    let writes = 0;
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      storage: {
+        ...baseStorage(),
+        writeResult: async () => {
+          writes++;
+        },
+      },
+      client: {
+        submitPdf: async () => ({ taskID: "cleared-task" }),
+        pollTask: async () => ({ status: "succeeded" }),
+        downloadResult: async () => {
+          markTaskCancelled("7210");
+          await taskStore.updateTaskStatus("7210", "cancelled");
+          await taskStore.clearHistory();
+          return preciseResultFixture();
+        },
+      },
+    });
+    await manager.parseAttachment(pdfAttachment({ id: 7210 }));
+    assert.equal(writes, 0);
+    assert.isEmpty(messages);
+    assert.isUndefined(taskStore.getTask("7210"));
+    assert.isTrue(taskStore.getTasks().every((task) => !!task.id));
+  });
+
+  it("does not restore a cleared task after late submission", async function () {
+    const messages: string[] = [];
+    let polls = 0;
+    const manager = createParseManager({
+      ...baseDependencies(messages),
+      client: {
+        submitPdf: async () => {
+          markTaskCancelled("7211");
+          await taskStore.updateTaskStatus("7211", "cancelled");
+          await taskStore.clearHistory();
+          return { taskID: "late-task" };
+        },
+        pollTask: async () => {
+          polls++;
+          return { status: "succeeded" };
+        },
+        downloadResult: async () => preciseResultFixture(),
+      },
+    });
+    await manager.parseAttachment(pdfAttachment({ id: 7211 }));
+    assert.isUndefined(taskStore.getTask("7211"));
+    assert.equal(polls, 0);
+    assert.isEmpty(messages);
   });
 
   it("lets a retry run after a cancellation", async function () {
