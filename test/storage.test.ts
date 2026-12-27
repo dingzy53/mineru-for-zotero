@@ -101,6 +101,41 @@ describe("storage", function () {
     );
   });
 
+  it("checks Lite readiness past a blank prefix and a split Unicode space", async function () {
+    const storage = createStorage(rootDir);
+    const attachment = {
+      id: 1,
+      key: "PREFIX",
+      libraryID: 12,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    await storage.writeLiteResult({
+      attachment,
+      mineruTaskID: "prefix",
+      source: "online",
+      markdown: "# Lite",
+    });
+    const path = joinPath(
+      resolveTmpPath(storage.getAttachmentDir(attachment)),
+      "lite-content.md",
+    );
+    const padding = " ".repeat(4095) + "\u3000";
+    for (const blank of ["", " \n", padding]) {
+      await writeText(path, blank);
+      assert.isFalse((await storage.readParseStatus(attachment)).liteReady);
+      assert.isFalse(await storage.hasLiteResult(attachment));
+      await assertRejects(() => storage.readPreferredMarkdown(attachment));
+    }
+    await writeText(path, padding + "text");
+    assert.isTrue(await storage.hasLiteResult(attachment));
+    assert.equal(
+      await storage.readPreferredMarkdown(attachment),
+      padding + "text",
+    );
+  });
+
   it("prefers precise markdown over lite markdown", async function () {
     const storage = createStorage("TmpD/mineru-copy-partial-lite-test");
     const attachment = {

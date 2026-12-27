@@ -41,6 +41,22 @@ export async function readText(path: string): Promise<string> {
     : new TextDecoder().decode(value as BufferSource);
 }
 
+/** Usually enough for a readiness check, even for multi-megabyte papers. */
+export async function hasNonblankText(path: string): Promise<boolean> {
+  if (hasIOUtils()) {
+    const limit = 4096;
+    const bytes = await IOUtils.read(toNativePath(path), { maxBytes: limit });
+    // A split Unicode space at the end of the sample must not become U+FFFD.
+    const sample = new TextDecoder().decode(bytes, {
+      stream: bytes.length === limit,
+    });
+    if (sample.trim()) return true;
+    if (bytes.length < limit) return false;
+  }
+  // Preserve the previous semantics for files with long blank prefixes.
+  return Boolean((await readText(path)).trim());
+}
+
 export async function writeText(path: string, value: string): Promise<void> {
   await makeDir(dirname(path));
   if (hasIOUtils()) {
