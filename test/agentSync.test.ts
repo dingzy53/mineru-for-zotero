@@ -48,6 +48,78 @@ describe("agentSync", function () {
     );
   });
 
+  it("serializes simultaneous folder choices and index updates", async function () {
+    const parent = fakeParent("Shared Title");
+    const keys = ["KEYA", "KEYB", "KEYC", "KEYD"];
+    const sources = await Promise.all(keys.map(writePreciseResult));
+    const results = await Promise.all(
+      sources.map((source, i) => sync(fakeAttachment(keys[i], parent), source)),
+    );
+    assert.isTrue(results.every(Boolean));
+    const index = await readIndex();
+    assert.sameMembers(
+      index.map((entry) => entry.attachmentKey),
+      keys,
+    );
+    for (const entry of index)
+      assert.equal(
+        await readOwner(entry.markdownPath.split("/")[0]),
+        entry.attachmentKey,
+      );
+  });
+
+  it("does not replace either unowned candidate folder", async function () {
+    const dirs = ["[2020] - Shared Title", "[2020] - Shared Title [KEYA]"].map(
+      (name) => PathUtils.join(syncFolder, name),
+    );
+    for (const dir of dirs) await writeFiles(dir, { "notes.txt": "mine" });
+    const source = await writePreciseResult("KEYA");
+    assert.isFalse(
+      await sync(fakeAttachment("KEYA", fakeParent("Shared Title")), source),
+    );
+    for (const dir of dirs)
+      assert.equal(
+        await IOUtils.readUTF8(PathUtils.join(dir, "notes.txt")),
+        "mine",
+      );
+    assert.lengthOf(await IOUtils.getChildren(syncFolder), 2);
+  });
+
+  it("restores the previous result when an unreadable index blocks publication", async function () {
+    const source = await writePreciseResult("KEYA");
+    const attachment = fakeAttachment("KEYA", fakeParent("Shared Title"));
+    assert.isTrue(await sync(attachment, source));
+    await IOUtils.writeUTF8(PathUtils.join(source, "content.md"), "new copy");
+    const index = PathUtils.join(syncFolder, "_index.json");
+    await IOUtils.writeUTF8(index, "invalid");
+    assert.isFalse(await sync(attachment, source));
+    assert.equal(await IOUtils.readUTF8(index), "invalid");
+    const content = PathUtils.join(
+      syncFolder,
+      "[2020] - Shared Title",
+      "content.md",
+    );
+    assert.equal(await IOUtils.readUTF8(content), "# KEYA");
+    assert.lengthOf(await IOUtils.getChildren(syncFolder), 2);
+    await IOUtils.writeUTF8(index, "[]");
+    assert.isTrue(await sync(attachment, source));
+    assert.equal(await IOUtils.readUTF8(content), "new copy");
+  });
+
+  it("keeps citation keys inside one folder name", async function () {
+    const parent = fakeParent("Shared Title");
+    const field = parent.getField;
+    parent.getField = (key) =>
+      key === "extra" ? "Citation Key: author/2024:note" : field(key);
+    assert.isTrue(
+      await sync(
+        fakeAttachment("KEYA", parent),
+        await writePreciseResult("KEYA"),
+      ),
+    );
+    assert.equal(await readOwner("[author_2024_note] - Shared Title"), "KEYA");
+  });
+
   it("replaces only the attachment's own folder when it syncs again", async function () {
     const parent = fakeParent("Shared Title");
     const source = await writePreciseResult("KEYA");

@@ -2,6 +2,10 @@ import { getStatusTagsEnabled, getSyncFolder } from "../utils/prefs";
 import { joinNativePath, toNativePath } from "./mineruClient/path";
 import { taskStore } from "./taskStore";
 
+// Folder selection and index replacement are one operation, including when
+// the same user starts another sync before the first finishes.
+let syncQueue: Promise<void> = Promise.resolve();
+
 const INDEX_FILE = "_index.json";
 const MANIFEST_FILE = "manifest.json";
 const LITE_MANIFEST_FILE = "lite-manifest.json";
@@ -58,6 +62,35 @@ export async function syncResultToAgentFolder(
     return false; // Standalone attachment, less useful for agent sync
   }
 
+  const run = syncQueue.then(() =>
+    syncAttachment(attachment, parent, sourceDir, syncFolder, options),
+  );
+  syncQueue = run.then(
+    () => {},
+    () => {},
+  );
+  return run.catch((error) => {
+    log("Failed to sync MinerU result to agent folder", error);
+    return false;
+  });
+}
+
+function folderPart(value: string, limit: number): string {
+  const cleaned = Array.from(value.replace(/[\\/:*?"<>|]/g, "_"), (char) =>
+    char.charCodeAt(0) < 32 ? "_" : char,
+  )
+    .slice(0, limit)
+    .join("");
+  return cleaned.replace(/[. ]+$/, "") || "Item";
+}
+
+async function syncAttachment(
+  attachment: Zotero.Item,
+  parent: Zotero.Item,
+  sourceDir: string,
+  syncFolder: string,
+  options: AgentSyncOptions,
+): Promise<boolean> {
   const title = (parent.getField("title") as string) || "Untitled";
   const date = (parent.getField("date") as string) || "";
   const yearMatch = date.match(/\b(19|20)\d{2}\b/);
@@ -66,102 +99,104 @@ export async function syncResultToAgentFolder(
     parent.getField("extra")?.match(/Citation Key:\s*([^\s]+)/)?.[1] || "";
 
   // Format: [CitationKey or Year] - [Title]
-  const safeTitle = title.replace(/[\\/:*?"<>|]/g, "_").substring(0, 100);
-  const prefix = citationKey ? citationKey : year ? year : "Item";
+  const safeTitle = folderPart(title, 100);
+  const prefix = folderPart(citationKey || year || "Item", 48);
   const baseFolderName = `[${prefix}] - ${safeTitle}`;
-
   const syncRoot = joinNativePath(syncFolder);
-  const nativeSourceDir = toNativePath(sourceDir);
+  const nativeSourceDir = joinNativePath(sourceDir);
+  const normalized = (path: string) =>
+    path.replace(/\\/g, "/").toLowerCase() + "/";
+  if (normalized(syncRoot).startsWith(normalized(nativeSourceDir)))
+    return false;
+  await IOUtils.makeDirectory(syncRoot, {
+    createAncestors: true,
+    ignoreExisting: true,
+  });
 
+  const keyedFolderName = `${baseFolderName} [${folderPart(attachment.key, 16)}]`;
+  const keyedDir = joinNativePath(syncRoot, keyedFolderName);
+  const useKeyed =
+    ((await IOUtils.exists(keyedDir)) &&
+      (await canSyncInto(keyedDir, attachment))) ||
+    !(await canSyncInto(joinNativePath(syncRoot, baseFolderName), attachment));
+  const folderName = useKeyed ? keyedFolderName : baseFolderName;
+  const targetDir = joinNativePath(syncRoot, folderName);
+  if (normalized(nativeSourceDir).startsWith(normalized(targetDir)))
+    return false;
+  if (!(await canSyncInto(targetDir, attachment))) return false;
+
+  // Stage on the destination volume. A failed copy, translation or write
+  // must never require deleting a user's previous copy to make room.
+  const staging = joinNativePath(
+    syncRoot,
+    `.mineru-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  await IOUtils.makeDirectory(staging, { ignoreExisting: false });
+  const staged = joinNativePath(staging, "result");
+  const previous = joinNativePath(staging, "previous");
+  let keepBackup = false;
   try {
-    // Two PDFs of one item, or two papers sharing a year and title, map to
-    // the same name. Only replace a folder this attachment synced before;
-    // otherwise keep the attachment key in the name so neither is deleted.
-    // Once an attachment uses the keyed name it keeps it.
-    const keyedFolderName = `${baseFolderName} [${attachment.key}]`;
-    const folderName =
-      !(await IOUtils.exists(joinNativePath(syncRoot, keyedFolderName))) &&
-      (await canSyncInto(joinNativePath(syncRoot, baseFolderName), attachment))
-        ? baseFolderName
-        : keyedFolderName;
-    const targetDir = joinNativePath(syncRoot, folderName);
-
-    // 1. Copy directory
-    await IOUtils.makeDirectory(syncRoot, {
-      createAncestors: true,
-      ignoreExisting: true,
+    await IOUtils.copy(nativeSourceDir, staged, {
+      recursive: true,
+      noOverwrite: true,
     });
+    const markdownFile = await getSyncedMarkdownFile(staged);
+    if (
+      !(await canSyncInto(staged, attachment)) ||
+      !(await IOUtils.exists(joinNativePath(staged, markdownFile)))
+    )
+      return false;
 
-    if (await IOUtils.exists(targetDir)) {
-      await IOUtils.remove(targetDir, { recursive: true, ignoreAbsent: true });
-    }
-
-    // Zotero IOUtils might not have a direct copy directory, but let's try copy or manual copy
-    try {
-      await IOUtils.copy(nativeSourceDir, targetDir, {
-        recursive: true,
-      });
-    } catch (e) {
-      // Fallback: manually copy files if IOUtils.copy recursive fails
-      await IOUtils.makeDirectory(targetDir, {
-        createAncestors: true,
-        ignoreExisting: true,
-      });
-      const children = await IOUtils.getChildren(nativeSourceDir);
-      for (const child of children) {
-        if (child.endsWith("images")) {
-          // copy images dir
-          const targetImagesDir = joinNativePath(targetDir, "images");
-          await IOUtils.makeDirectory(targetImagesDir, {
-            createAncestors: true,
-            ignoreExisting: true,
-          });
-          const images = await IOUtils.getChildren(child);
-          for (const img of images) {
-            await IOUtils.copy(
-              img,
-              joinNativePath(targetImagesDir, getBasename(img)),
-            );
-          }
-        } else {
-          await IOUtils.copy(
-            child,
-            joinNativePath(targetDir, getBasename(child)),
-          );
-        }
-      }
-    }
-
-    // 1.5 Export BibTeX
     try {
       const bibtex = await (options.exportBibTeX ?? exportBibTeX)(parent);
       if (bibtex) {
-        await IOUtils.writeUTF8(
-          joinNativePath(targetDir, "metadata.bib"),
-          bibtex,
-        );
+        await IOUtils.writeUTF8(joinNativePath(staged, "metadata.bib"), bibtex);
       }
     } catch (e) {
       log("Failed to export BibTeX", e);
     }
 
-    // 2. Update global index
-    await updateGlobalIndex(syncRoot, {
-      id: parent.id,
-      key: parent.key,
-      attachmentKey: attachment.key,
-      libraryID: attachment.libraryID,
-      citationKey,
-      title,
-      year,
-      authors: getCreatorsString(parent),
-      pdfPath: attachment.getFilePath() || "",
-      markdownPath: `${folderName}/${await getSyncedMarkdownFile(nativeSourceDir)}`,
-    });
-    return true;
-  } catch (error) {
-    log("Failed to sync MinerU result to agent folder", error);
-    return false;
+    if (await IOUtils.exists(targetDir)) {
+      // Recheck after async work, including the attachment-key fallback.
+      if (!(await canSyncInto(targetDir, attachment))) return false;
+      await IOUtils.move(targetDir, previous, { noOverwrite: true });
+      keepBackup = true;
+    }
+    let installed = false;
+    try {
+      await IOUtils.move(staged, targetDir, { noOverwrite: true });
+      installed = true;
+      await updateGlobalIndex(syncRoot, staging, {
+        id: parent.id,
+        key: parent.key,
+        attachmentKey: attachment.key,
+        libraryID: attachment.libraryID,
+        citationKey,
+        title,
+        year,
+        authors: getCreatorsString(parent),
+        pdfPath: attachment.getFilePath() || "",
+        markdownPath: `${folderName}/${markdownFile}`,
+      });
+      keepBackup = false;
+      return true;
+    } catch (error) {
+      if (installed)
+        await IOUtils.move(targetDir, staged, { noOverwrite: true });
+      if (keepBackup) {
+        await IOUtils.move(previous, targetDir, { noOverwrite: true });
+        keepBackup = false;
+      }
+      throw error;
+    }
+  } finally {
+    // Leave the backup intact if restoring the original folder itself fails.
+    if (!keepBackup) {
+      await IOUtils.remove(staging, {
+        recursive: true,
+        ignoreAbsent: true,
+      }).catch((error) => log("Failed to clean up staged MinerU sync", error));
+    }
   }
 }
 
@@ -176,21 +211,24 @@ async function canSyncInto(
   if (!(await IOUtils.exists(dir))) {
     return true;
   }
+  let owned = false;
   for (const manifestFile of [MANIFEST_FILE, LITE_MANIFEST_FILE]) {
+    if (!(await IOUtils.exists(joinNativePath(dir, manifestFile)))) continue;
     try {
       const manifest = JSON.parse(
         await IOUtils.readUTF8(joinNativePath(dir, manifestFile)),
       ) as { attachmentKey?: unknown; libraryID?: unknown };
-      return (
-        manifest.attachmentKey === attachment.key &&
-        manifest.libraryID === attachment.libraryID
-      );
+      if (
+        manifest.attachmentKey !== attachment.key ||
+        manifest.libraryID !== attachment.libraryID
+      )
+        return false;
+      owned = true;
     } catch {
-      // Missing or unreadable manifest: try the next one.
+      return false;
     }
   }
-  // A folder without a result manifest was not created by the sync.
-  return false;
+  return owned;
 }
 
 /**
@@ -215,18 +253,17 @@ async function getSyncedMarkdownFile(sourceDir: string): Promise<string> {
 
 async function updateGlobalIndex(
   syncRoot: string,
+  staging: string,
   newItem: AgentSyncItem,
 ): Promise<void> {
   const indexPath = joinNativePath(syncRoot, INDEX_FILE);
   let indexData: AgentSyncItem[] = [];
 
-  try {
-    if (await IOUtils.exists(indexPath)) {
-      const content = await IOUtils.readUTF8(indexPath);
-      indexData = JSON.parse(content) as AgentSyncItem[];
-    }
-  } catch (e) {
-    log("Failed to read agent index", e);
+  if (await IOUtils.exists(indexPath)) {
+    indexData = JSON.parse(
+      await IOUtils.readUTF8(indexPath),
+    ) as AgentSyncItem[];
+    if (!Array.isArray(indexData)) throw new Error("Invalid MinerU sync index");
   }
 
   // One entry per synced attachment. Entries written by older versions have
@@ -241,7 +278,7 @@ async function updateGlobalIndex(
   indexData.push(newItem);
 
   await IOUtils.writeUTF8(indexPath, JSON.stringify(indexData, null, 2), {
-    tmpPath: `${indexPath}.tmp`,
+    tmpPath: joinNativePath(staging, "index.tmp"),
   });
 }
 
@@ -251,10 +288,6 @@ function getCreatorsString(item: Zotero.Item): string {
     .map((c: any) => c.lastName || c.name || "")
     .filter(Boolean)
     .join(", ");
-}
-
-function getBasename(path: string): string {
-  return path.replace(/\\/g, "/").split("/").pop() || "";
 }
 
 function hasIOUtils(): boolean {
