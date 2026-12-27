@@ -3,19 +3,8 @@ export function logReaderOverlayDiagnostic(
   message: string,
   payload: Record<string, unknown>,
 ): void {
-  try {
+  if (typeof ztoolkit !== "undefined")
     ztoolkit.log(`MinerU reader overlay ${message}`, payload);
-  } catch {
-    // Diagnostics must not interfere with reader interactions.
-  }
-
-  try {
-    Zotero.debug(
-      `[MinerU for Zotero] reader overlay ${message} ${JSON.stringify(payload)}`,
-    );
-  } catch {
-    // Zotero.debug may not be available during testing or teardown.
-  }
 }
 
 /** Swallows dead object exceptions during cleanup to avoid interrupting split view teardown. */
