@@ -20,9 +20,64 @@ import {
   destroyButtonBinding,
   ensureButtonBinding,
 } from "../src/modules/readerToolbar/binding";
+import { registerReaderToolbarWindow } from "../src/modules/readerToolbar/registration";
 import { updateMenu } from "../src/modules/readerToolbar/panel";
 
 describe("readerToolbar", function () {
+  it("coalesces bursts of window mutations and cancels the last scan on cleanup", function () {
+    let scans = 0;
+    let notify!: () => void;
+    let tick!: () => void;
+    let disconnected = false;
+    const timers = new Map<number, () => void>();
+    let next = 0;
+    const win = {
+      document: { documentElement: {} },
+      get Zotero_Tabs() {
+        scans++;
+        return { _tabs: [] };
+      },
+      MutationObserver: class {
+        constructor(callback: () => void) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {
+          disconnected = true;
+        }
+      },
+      setTimeout(callback: () => void) {
+        timers.set(++next, callback);
+        return next;
+      },
+      clearTimeout(id: number) {
+        timers.delete(id);
+      },
+      setInterval(callback: () => void) {
+        tick = callback;
+        return 1;
+      },
+      clearInterval() {},
+    } as unknown as _ZoteroTypes.MainWindow;
+    const registration = registerReaderToolbarWindow(win);
+    for (let i = 0; i < 100; i++) notify();
+    assert.equal(scans, 1);
+    assert.equal(timers.size, 1);
+    timers.get(next)!();
+    assert.equal(scans, 2);
+    notify();
+    tick();
+    assert.equal(scans, 3);
+    assert.isEmpty(timers);
+    notify();
+    registration.cleanup();
+    notify();
+    tick();
+    assert.isTrue(disconnected);
+    assert.isEmpty(timers);
+    assert.equal(scans, 3);
+  });
+
   it("closes the open menu on Escape in the reader or main window", function () {
     const zoteroWin = Zotero.getMainWindow();
     const restoreLocale = installReaderToolbarLocale();

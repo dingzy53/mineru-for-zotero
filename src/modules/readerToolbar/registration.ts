@@ -77,10 +77,20 @@ export function registerReaderToolbarWindow(
   store: ReaderToolbarPanelStore = panelStore,
 ): WindowToolbarRegistration {
   let timer = 0;
+  let pending: number | undefined;
   let destroyed = false;
-  // Resynchronize toolbar bindings after Zotero modifies the reader toolbar DOM.
+  const sync = () => {
+    if (pending !== undefined) {
+      win.clearTimeout(pending);
+      pending = undefined;
+    }
+    if (!destroyed) syncWindowToolbar(win, store);
+  };
+  // Zotero mutates the main document for item lists and sidebars too. Bound
+  // the scan rate without postponing it indefinitely during continuous edits.
   const observer = new win.MutationObserver(() => {
-    syncWindowToolbar(win, store);
+    if (!destroyed && pending === undefined)
+      pending = win.setTimeout(sync, 100);
   });
 
   /** Observes reader DOM mutations to identify toolbar insertion anchors. */
@@ -93,16 +103,18 @@ export function registerReaderToolbarWindow(
       subtree: true,
     });
     syncWindowToolbar(win, store);
-    // Periodically capture reader lifecycle changes not surfaced via DOM mutations.
-    timer = win.setInterval(() => {
-      syncWindowToolbar(win, store);
-    }, 500);
+    // Iframe changes can be invisible to the main document's observer.
+    timer = win.setInterval(sync, 1000);
   };
 
   /** Stops observers, timers, and bindings held for this window. */
   const stop = () => {
     destroyed = true;
     observer.disconnect();
+    if (pending !== undefined) {
+      win.clearTimeout(pending);
+      pending = undefined;
+    }
     if (timer) {
       win.clearInterval(timer);
       timer = 0;
