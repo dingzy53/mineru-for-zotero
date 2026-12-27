@@ -5,6 +5,7 @@ export const READER_OVERLAY_STYLE_ID = "mineru-copy-overlay-styles";
 export const READER_OVERLAY_THEME_VARIABLES = [
   "--material-toolbar",
   "--fill-primary",
+  "--color-sidepane",
 ] as const;
 
 const COPY_ICON_SVG =
@@ -296,11 +297,6 @@ export const READER_OVERLAY_CSS = `
   display: flex;
 }
 
-.mineru-copy-formula-copy-group:hover .mineru-copy-formula-menu,
-.mineru-copy-formula-menu-open .mineru-copy-formula-menu {
-  display: flex;
-}
-
 .mineru-copy-menu-item {
   width: 100%;
   height: auto;
@@ -336,7 +332,6 @@ export const READER_OVERLAY_CSS = `
   box-sizing: border-box;
   pointer-events: auto;
   padding: 8px;
-  box-sizing: border-box;
   border: 1px solid rgba(0, 0, 0, 0.16);
   border-radius: 7px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
@@ -394,21 +389,22 @@ export const READER_OVERLAY_CSS = `
 }
 `;
 
-/** Ensures overlay styles are injected into the reader document and refreshes content on theme changes. */
-export function ensureReaderOverlayStyles(doc: Document): void {
-  const css = `${createReaderOverlayThemeCss(doc)}${createBoxTypeColorCss()}${READER_OVERLAY_CSS}`;
-  const existingStyle = doc.getElementById(READER_OVERLAY_STYLE_ID);
-  if (existingStyle) {
-    if (existingStyle.textContent !== css) {
-      existingStyle.textContent = css;
-    }
-    return;
-  }
+const staticStyles = createBoxTypeColorCss() + READER_OVERLAY_CSS;
+const appliedThemes = new WeakMap<Element, string>();
 
-  const style = doc.createElement("style");
-  style.id = READER_OVERLAY_STYLE_ID;
-  style.textContent = css;
-  doc.head?.append(style);
+/** Refresh only on attachment and periodic theme checks. The style element
+ * belongs to the reader document and may be replaced on navigation. */
+export function ensureReaderOverlayStyles(doc: Document): void {
+  const theme = createReaderOverlayThemeCss(doc);
+  let style = doc.getElementById(READER_OVERLAY_STYLE_ID);
+  if (!style) {
+    style = doc.createElement("style");
+    style.id = READER_OVERLAY_STYLE_ID;
+    doc.head?.append(style);
+  }
+  if (appliedThemes.get(style) === theme) return;
+  style.textContent = theme + staticStyles;
+  appliedThemes.set(style, theme);
 }
 
 /** Generates CSS variable rules colored by box type:
@@ -430,7 +426,7 @@ export function createReaderOverlayThemeCss(doc: Document): string {
     return value ? [`  ${name}: ${value};`] : [];
   });
   return declarations.length > 0
-    ? `:root {\n${declarations.join("\n")}\n}\n`
+    ? `.mineru-copy-overlay-root {\n${declarations.join("\n")}\n}\n`
     : "";
 }
 

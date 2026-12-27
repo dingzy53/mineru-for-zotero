@@ -1432,6 +1432,7 @@ describe("readerOverlay", function () {
           getPropertyValue(name: string) {
             const values: Record<string, string> = {
               "--material-toolbar": "rgb(252, 252, 252)",
+              "--color-sidepane": "rgb(22, 24, 26)",
               "--fill-primary": "rgb(32, 32, 32)",
             };
             return values[name] ?? "";
@@ -1462,6 +1463,8 @@ describe("readerOverlay", function () {
       "  --material-toolbar: rgb(252, 252, 252);",
     );
     assert.include(style.textContent, "  --fill-primary: rgb(32, 32, 32);");
+    assert.include(style.textContent, "  --color-sidepane: rgb(22, 24, 26);");
+    assert.notInclude(style.textContent, ":root {");
   });
 
   it("refreshes bridged theme variables when Zotero color mode changes", function () {

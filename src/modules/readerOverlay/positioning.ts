@@ -85,7 +85,11 @@ export function createReaderOverlayPositioningController(
   for (const container of scrollContainers) {
     container.addEventListener("scroll", schedule, true);
   }
-  intervalHandle = options.win.setInterval(schedule, options.intervalMS ?? 500);
+  intervalHandle = options.win.setInterval(() => {
+    if (cleaned) return;
+    ensureReaderOverlayStyles(options.doc);
+    schedule();
+  }, options.intervalMS ?? 500);
 
   schedule();
 
@@ -191,7 +195,7 @@ export function createReaderOverlayPositioningController(
     },
   };
 
-  /** Coalesces high-frequency scroll and resize updates, refreshing style bridging before each reposition. */
+  /** Coalesces high-frequency scroll and resize updates. */
   function schedule(): void {
     if (cleaned || scheduledHandle !== null) {
       return;
@@ -202,7 +206,6 @@ export function createReaderOverlayPositioningController(
       scheduledHandle = requestFrame.call(options.win, () => {
         scheduledHandle = null;
         if (!cleaned) {
-          ensureReaderOverlayStyles(options.doc);
           options.reposition();
         }
       });
@@ -212,7 +215,6 @@ export function createReaderOverlayPositioningController(
     scheduledHandle = options.win.setTimeout(() => {
       scheduledHandle = null;
       if (!cleaned) {
-        ensureReaderOverlayStyles(options.doc);
         options.reposition();
       }
     }, 16);
