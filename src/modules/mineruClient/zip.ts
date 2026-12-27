@@ -8,15 +8,33 @@ import type { ZipEntries } from "./types";
 const MAX_ZIP_ENTRY_BYTES = 256 * 1024 * 1024;
 const MAX_ZIP_TOTAL_BYTES = 512 * 1024 * 1024;
 
-/**
- * Read entries to retain from a local ZIP file using Zotero nsIZipReader.
- */
-export function readZipFile(path: string): ZipEntries | null {
-  const xpcom = globalThis as typeof globalThis & {
-    Components?: typeof Components;
-  };
-  const classes = xpcom.Components?.classes;
-  const interfaces = xpcom.Components?.interfaces;
+const READ_CHUNK = 64 * 1024;
+
+// Components can be a lexical binding in Zotero's plugin sandbox.
+function zipComponents(): typeof Components | undefined {
+  return (
+    (globalThis as { Components?: typeof Components }).Components ??
+    (typeof Components === "undefined" ? undefined : Components)
+  );
+}
+
+function* zipNames(
+  names: nsIUTF8StringEnumerator | Iterable<string>,
+): Generator<string> {
+  if (Symbol.iterator in names) {
+    yield* names;
+    return;
+  }
+  while (names.hasMore()) yield names.getNext();
+}
+
+/** Read retained entries from a local ZIP file using Zotero's nsIZipReader. */
+export function readZipFile(
+  path: string,
+  xpcom = zipComponents(),
+): ZipEntries | null {
+  const classes = xpcom?.classes;
+  const interfaces = xpcom?.interfaces;
   if (!classes || !interfaces) {
     return null;
   }
@@ -33,18 +51,22 @@ export function readZipFile(path: string): ZipEntries | null {
   const entries: ZipEntries = new Map();
   try {
     reader.open(file);
-    const names = reader.findEntries("*");
-    while (names.hasMore()) {
-      const name = names.getNext();
-      if (reader.getEntry(name).isDirectory) {
-        continue;
-      }
-      if (shouldReadZipEntry(name)) {
-        entries.set(name, {
-          name,
-          bytes: readZipEntryBytes(reader, name, classes, interfaces),
-        });
-      }
+    // Preflight every retained entry before allocating any output buffers.
+    const retained = [];
+    let totalBytes = 0;
+    for (const name of zipNames(reader.findEntries("*"))) {
+      if (!shouldReadZipEntry(name)) continue;
+      const entry = reader.getEntry(name);
+      if (entry.isDirectory) continue;
+      assertZipEntryWithinLimits(name, entry.realSize, totalBytes);
+      totalBytes += entry.realSize;
+      retained.push(name);
+    }
+    for (const name of retained) {
+      entries.set(name, {
+        name,
+        bytes: readZipEntryBytes(reader, name, classes, interfaces),
+      });
     }
   } finally {
     reader.close();
@@ -61,16 +83,30 @@ export function readZipEntryBytes(
   classes: typeof Components.classes = Components.classes,
   interfaces: typeof Components.interfaces = Components.interfaces,
 ): Uint8Array {
-  const input = reader.getInputStream(name);
+  const size = reader.getEntry(name).realSize;
+  assertZipEntryWithinLimits(name, size, 0);
   const classMap = classes as typeof Components.classes &
     Record<string, { createInstance: (iid: unknown) => nsISupports }>;
   const binary = classMap["@mozilla.org/binaryinputstream;1"].createInstance(
     interfaces.nsIBinaryInputStream,
   ) as nsIBinaryInputStream;
+  const input = reader.getInputStream(name);
   try {
     binary.setInputStream(input);
-    const entry = reader.getEntry(name);
-    return new Uint8Array(binary.readByteArray(entry.realSize));
+    const output = new Uint8Array(size);
+    let offset = 0;
+    for (;;) {
+      const available = binary.available();
+      if (!available) break;
+      if (available > size - offset) throw sizeMismatch();
+      const requested = Math.min(READ_CHUNK, available);
+      const chunk = binary.readByteArray(requested);
+      if (!chunk.length || chunk.length > requested) throw sizeMismatch();
+      output.set(chunk, offset);
+      offset += chunk.length;
+    }
+    if (offset !== size) throw sizeMismatch();
+    return output;
   } finally {
     input.close();
   }
@@ -118,6 +154,10 @@ export async function readZip(buffer: ArrayBuffer): Promise<ZipEntries> {
   return entries;
 }
 
+function sizeMismatch() {
+  return new MinerUTaskError("MinerU result zip entry size mismatch");
+}
+
 /**
  * Reject ZIP entries that would exceed the per-entry or total size caps.
  */
@@ -126,6 +166,8 @@ function assertZipEntryWithinLimits(
   uncompressedSize: number,
   totalBytes: number,
 ): void {
+  if (!Number.isSafeInteger(uncompressedSize) || uncompressedSize < 0)
+    throw sizeMismatch();
   if (uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
     throw new MinerUTaskError(
       `MinerU result zip entry is too large: ${name} (${uncompressedSize} bytes)`,
@@ -282,7 +324,6 @@ function shouldReadZipEntry(name: string): boolean {
   return (
     name.endsWith(".md") ||
     name.endsWith(".json") ||
-    name.endsWith(".pdf") ||
     isReadableZipImageEntry(name)
   );
 }

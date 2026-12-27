@@ -144,6 +144,7 @@ describe("mineruClient (V1)", function () {
     const zip = createStoredZipBytes({
       "full.md": "# Title",
       "notes.txt": "ignored",
+      "original.pdf": "skip the source PDF",
     });
     patchCentralUncompressedSize(zip, "notes.txt", 300 * 1024 * 1024);
 
