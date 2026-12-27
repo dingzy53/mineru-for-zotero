@@ -980,6 +980,32 @@ describe("readerOverlay", function () {
     assert.isAbove(textareas[1].rows, textareas[0].rows);
   });
 
+  it("releases panel handlers when a reader is closed and reopened", function () {
+    const doc = createDocumentStub();
+    const events: string[] = [];
+    const build = (id: string) =>
+      buildReaderOverlayRoot(
+        doc,
+        [createBox(0, "text", "A"), createBox(1, "text", "B")],
+        "hover",
+        {
+          onSelectPanelActiveChange: () => events.push(id),
+        },
+      );
+    const first = build("old");
+    doc.dispatch("keydown", createKeyEvent("Escape"));
+    assert.deepEqual(events, ["old"]);
+    first.cleanup();
+    const next = build("new");
+    first.cleanup();
+    doc.dispatch("keydown", createKeyEvent("Escape"));
+    doc.dispatch("mousedown", createClickEvent());
+    next.cleanup();
+    doc.dispatch("keydown", createKeyEvent("Escape"));
+    doc.dispatch("mousedown", createClickEvent());
+    assert.deepEqual(events, ["old", "new", "new"]);
+  });
+
   it("opens one selectable panel and closes it on Escape or outside click", function () {
     const doc = createDocumentStub();
     const { root } = buildReaderOverlayRoot(
@@ -3928,6 +3954,12 @@ function createDocumentStub(): Document & {
     },
     addEventListener(type: string, listener: EventListener) {
       listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+    },
+    removeEventListener(type: string, listener: EventListener) {
+      listeners.set(
+        type,
+        (listeners.get(type) ?? []).filter((item) => item !== listener),
+      );
     },
     dispatch(type: string, event: Event) {
       for (const listener of listeners.get(type) ?? []) {

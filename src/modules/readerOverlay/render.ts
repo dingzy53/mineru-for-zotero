@@ -19,11 +19,6 @@ import type { TableCopyFormat, TableCopyTextFormat } from "../domain";
 const ACTIVE_BOX_ACTIONS_CLASS = "mineru-copy-box-actions-active";
 const SELECT_PANEL_TOP_GUARD_PX = 80;
 const VIEWPORT_EDGE_GUARD_PX = 8;
-const selectPanelCloseHandlerDocs = new WeakSet<Document>();
-const selectPanelOptionsByDoc = new WeakMap<
-  Document,
-  ReaderOverlaySelectionOptions
->();
 const HORIZONTAL_PLACEMENT_CLASSES = [
   "mineru-copy-toolbar-shift-right",
   "mineru-copy-toolbar-shift-left",
@@ -60,8 +55,10 @@ export function buildReaderOverlayRoot(
   const IntersectionObserverClass =
     doc.defaultView?.IntersectionObserver ?? IntersectionObserver;
   const boxesByLayer = new WeakMap<HTMLDivElement, NormalizedBox[]>();
+  let disposed = false;
   const observer = new IntersectionObserverClass(
     (entries: IntersectionObserverEntry[]) => {
+      if (disposed) return;
       for (const entry of entries) {
         if (entry.isIntersecting) {
           const layer = entry.target as HTMLDivElement;
@@ -106,9 +103,13 @@ export function buildReaderOverlayRoot(
   root.dataset.selectableRawIndexes = selectableRawIndexes.join(",");
   root.dataset.rangeSelectableRawIndexes = rangeSelectableRawIndexes.join(",");
 
+  const stopListening = listenForSelectPanelClose(doc, selectionOptions);
   return {
     root,
     cleanup: () => {
+      if (disposed) return;
+      disposed = true;
+      stopListening();
       safeReaderOverlayCleanup(() => observer.disconnect());
     },
   };
@@ -281,7 +282,6 @@ export function createBoxActions(
       setBoxActionsActive(actions, false);
     }
   });
-  ensureSelectPanelCloseHandlers(doc, selectionOptions);
   return actions;
 }
 
@@ -834,30 +834,26 @@ function findAncestorWithClass(
   return null;
 }
 
-function ensureSelectPanelCloseHandlers(
+/** Each root owns its handlers, including a split view's second document. */
+function listenForSelectPanelClose(
   doc: Document,
   selectionOptions: ReaderOverlaySelectionOptions,
-): void {
-  selectPanelOptionsByDoc.set(doc, selectionOptions);
-  if (selectPanelCloseHandlerDocs.has(doc)) {
-    return;
-  }
-  selectPanelCloseHandlerDocs.add(doc);
-
-  doc.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key === "Escape") {
-      closeOpenSelectPanels(doc, selectPanelOptionsByDoc.get(doc));
-    }
-  });
-  doc.addEventListener(
-    "mousedown",
-    (event) => {
-      if (!isInsideActions(event.target)) {
-        closeOpenSelectPanels(doc, selectPanelOptionsByDoc.get(doc));
-      }
-    },
-    true,
-  );
+): () => void {
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") closeOpenSelectPanels(doc, selectionOptions);
+  };
+  const onMouse = (event: MouseEvent) => {
+    if (!isInsideActions(event.target))
+      closeOpenSelectPanels(doc, selectionOptions);
+  };
+  doc.addEventListener("keydown", onKey);
+  doc.addEventListener("mousedown", onMouse, true);
+  return () => {
+    safeReaderOverlayCleanup(() => doc.removeEventListener("keydown", onKey));
+    safeReaderOverlayCleanup(() =>
+      doc.removeEventListener("mousedown", onMouse, true),
+    );
+  };
 }
 
 /** Determines whether the current box belongs to a formula category. */
