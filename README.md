@@ -86,7 +86,7 @@ If parsing fails during replacement, the existing usable result is kept.
    - `Show only hovered box`
    - `Disable plugin features`
 4. Hover over a box and click `Copy`.
-5. For formulas, choose `Copy with $` or `Copy without $`.
+5. For formulas, choose `Copy with $` or `Copy without $`. To copy in one click, choose a format under **Settings → MinerU for Zotero → Formula copy button**. Hover over the button to see both options at any time.
 
 For multi-box copying, hold `Shift`, `Ctrl` or `Cmd` (macOS) while clicking boxes. Then use the toolbar menu to copy the selected content or clear the selection. If no boxes are selected, the same copy button copies the full parsed Markdown.
 

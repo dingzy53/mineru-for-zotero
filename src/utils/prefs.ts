@@ -13,6 +13,19 @@ export type ParseSource = "online" | "local";
 export type ParseMode = "precise" | "lite";
 export type ParseTier = "flash" | "basic" | "standard" | "advanced";
 
+export type FormulaCopyAction = "menu" | "with-dollar" | "without-dollar";
+
+export function getFormulaCopyAction(): FormulaCopyAction {
+  const action = getPref("formulaCopyAction");
+  return action === "with-dollar" || action === "without-dollar"
+    ? action
+    : "menu";
+}
+
+export function setFormulaCopyAction(action: FormulaCopyAction): void {
+  setPref("formulaCopyAction", action);
+}
+
 const PARSE_TIERS: ParseTier[] = ["flash", "basic", "standard", "advanced"];
 
 /**

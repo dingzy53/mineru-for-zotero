@@ -16,6 +16,8 @@ import {
   getParseTier,
   getParseSource,
   getSaveImages,
+  getFormulaCopyAction,
+  setFormulaCopyAction,
   getStatusTagsEnabled,
   setMarkdownApiEnabled,
   setMcpEnabled,
@@ -168,6 +170,27 @@ describe("preferenceScript", function () {
       assert.equal(getLocalApiTimeoutMinutes(), 30);
     } finally {
       setLocalApiTimeoutMinutes(30);
+    }
+  });
+
+  it("persists the formula shortcut from its radio group and ignores unknown values", function () {
+    const control = fakePreferenceElement("menu", "", "radiogroup");
+    const document = fakePreferenceDocument({
+      "zotero-prefpane-mineruForZotero-formula-copy-action": control,
+    });
+    const previous = getFormulaCopyAction();
+    try {
+      setFormulaCopyAction("menu");
+      registerPreferenceValueSync(document);
+      assert.equal(control.value, "menu");
+      control.value = "without-dollar";
+      control.emit("command");
+      assert.equal(getFormulaCopyAction(), "without-dollar");
+      control.value = "unrecognized";
+      control.emit("change");
+      assert.equal(getFormulaCopyAction(), "without-dollar");
+    } finally {
+      setFormulaCopyAction(previous);
     }
   });
 

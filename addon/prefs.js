@@ -7,6 +7,7 @@ pref("apiEnabled", false);
 pref("mcpEnabled", true);
 pref("mcpToken", "");
 pref("saveImages", true);
+pref("formulaCopyAction", "menu");
 pref("syncFolder", "");
 pref("autoParsePageLimit", 0);
 pref("statusTags", true);

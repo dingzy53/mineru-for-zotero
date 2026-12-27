@@ -6,6 +6,9 @@ import {
   getMcpEnabled,
   getMcpToken,
   getSaveImages,
+  getFormulaCopyAction,
+  setFormulaCopyAction,
+  type FormulaCopyAction,
   getLocalApiTimeoutMinutes,
   getOnlineApiTimeoutMinutes,
   getParseTier,
@@ -299,6 +302,13 @@ export function registerPreferenceValueSync(document: Document): void {
     ["online", "local"],
     getParseSource,
     setParseSource,
+  );
+  registerChoicePreferenceSync<FormulaCopyAction>(
+    document,
+    `zotero-prefpane-${config.addonRef}-formula-copy-action`,
+    ["menu", "with-dollar", "without-dollar"],
+    getFormulaCopyAction,
+    setFormulaCopyAction,
   );
   registerChoicePreferenceSync<ParseTier>(
     document,

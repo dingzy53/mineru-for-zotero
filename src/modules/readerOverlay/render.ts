@@ -3,6 +3,7 @@ import {
   formatFormulaBoxForCopy,
   formatTableBoxForCopy,
 } from "../copyFormatter";
+import { getFormulaCopyAction } from "../../utils/prefs";
 import { safeReaderOverlayCleanup } from "./diagnostics";
 import { hasClassName, isInsideClassTarget } from "./dom";
 import { readerOverlayString, showReaderOverlayNotice } from "./notice";
@@ -353,7 +354,10 @@ function createToolbarCopyControl(
     action: "copy",
     className: "mineru-copy-toolbar-button-copy",
     label,
-    onClick: () => {},
+    onClick: () => {
+      const action = getFormulaCopyAction();
+      if (action !== "menu") copyText(formatFormulaBoxForCopy(box, action));
+    },
   });
   const menu = doc.createElement("div");
   menu.className = "mineru-copy-formula-menu mineru-copy-menu";

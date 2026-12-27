@@ -1,3 +1,4 @@
+import { getFormulaCopyAction, setFormulaCopyAction } from "../src/utils/prefs";
 import { assert } from "chai";
 import {
   applyReaderOverlayMode,
@@ -3507,7 +3508,7 @@ describe("readerOverlay", function () {
     assert.equal(getReaderSelectedBoxCount(reader), 2);
   });
 
-  it("does not copy when the formula copy trigger itself is clicked", function () {
+  it("copies directly from the formula button only when enabled", function () {
     const copied: string[] = [];
     const globals = globalThis as typeof globalThis & { ztoolkit?: unknown };
     const originalZtoolkit = globals.ztoolkit;
@@ -3522,7 +3523,9 @@ describe("readerOverlay", function () {
       },
     };
 
+    const previous = getFormulaCopyAction();
     try {
+      setFormulaCopyAction("menu");
       const doc = createDocumentStub();
       const { root } = buildReaderOverlayRoot(
         doc as unknown as Document,
@@ -3539,7 +3542,13 @@ describe("readerOverlay", function () {
       copyButton.dispatch("click", createClickEvent());
 
       assert.deepEqual(copied, []);
+      setFormulaCopyAction("with-dollar");
+      copyButton.dispatch("click", createClickEvent());
+      setFormulaCopyAction("without-dollar");
+      copyButton.dispatch("click", createClickEvent());
+      assert.deepEqual(copied, ["$$\nE=mc^2\n$$", "E=mc^2"]);
     } finally {
+      setFormulaCopyAction(previous);
       globals.ztoolkit = originalZtoolkit;
     }
   });

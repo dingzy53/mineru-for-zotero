@@ -16,6 +16,7 @@ declare namespace _ZoteroTypes {
       "mcpEnabled": boolean;
       "mcpToken": string;
       "saveImages": boolean;
+      "formulaCopyAction": string;
       "syncFolder": string;
       "autoParsePageLimit": number;
       "statusTags": boolean;
