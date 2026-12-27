@@ -1234,6 +1234,45 @@ describe("readerOverlay", function () {
     assert.notInclude(actions.className, "mineru-copy-select-panel-open");
   });
 
+  it("opens, navigates and dismisses formula and table format menus by keyboard", function () {
+    const doc = createDocumentStub();
+    const { root, cleanup } = buildReaderOverlayRoot(
+      doc,
+      [createBox(0, "formula", "a"), createBox(1, "table", "a")],
+      "all",
+    );
+    const groups = findElementsByClass(
+      root as unknown as FakeElement,
+      "mineru-copy-menu-group",
+    );
+    assert.lengthOf(groups, 2);
+    for (const group of groups) {
+      const trigger = findElementsByDataAction(group, "copy")[0];
+      const items = findElementsByClass(group, "mineru-copy-menu-item");
+      let target = "";
+      trigger.focus = () => {
+        target = "trigger";
+      };
+      items[0].focus = () => {
+        target = "first";
+      };
+      items[items.length - 1].focus = () => {
+        target = "last";
+      };
+      assert.equal(trigger.dataset.ariaHaspopup, "menu");
+      assert.equal(trigger.dataset.ariaExpanded, "false");
+      group.dispatch("keydown", createKeyEvent("ArrowDown"));
+      assert.equal(trigger.dataset.ariaExpanded, "true");
+      assert.equal(target, "first");
+      group.dispatch("keydown", createKeyEvent("End"));
+      assert.equal(target, "last");
+      group.dispatch("keydown", createKeyEvent("Escape"));
+      assert.equal(trigger.dataset.ariaExpanded, "false");
+      assert.equal(target, "trigger");
+    }
+    cleanup();
+  });
+
   it("keeps toolbar buttons icon-only while formula menu items stay readable", function () {
     const doc = createDocumentStub();
     const { root } = buildReaderOverlayRoot(
@@ -1388,7 +1427,7 @@ describe("readerOverlay", function () {
     );
     assert.match(
       style.textContent,
-      /\.mineru-copy-formula-copy-group:hover\s+\.mineru-copy-formula-menu,\s*\.mineru-copy-formula-menu-open\s+\.mineru-copy-formula-menu\s*\{[^}]*display:\s*flex/s,
+      /\.mineru-copy-formula-menu-open\s+\.mineru-copy-menu\s*\{[^}]*display:\s*flex/s,
     );
     assert.match(
       style.textContent,
@@ -4109,6 +4148,8 @@ interface FakeElement {
   readOnly: boolean;
   rows: number;
   hidden: boolean;
+  focus(): void;
+  contains(node: unknown): boolean;
   children: FakeElement[];
   parentElement: FakeElement | null;
   getBoundingClientRect?: () => DOMRect;
@@ -4168,6 +4209,12 @@ function createFakeElement(): FakeElement {
     parentElement: null,
     getBoundingClientRect() {
       return createRect({ top: 0, bottom: 0, left: 0, right: 0 });
+    },
+    focus() {},
+    contains(node: unknown): boolean {
+      return (
+        node === this || this.children.some((child) => child.contains(node))
+      );
     },
     append(...children: FakeElement[]) {
       for (const child of children) {

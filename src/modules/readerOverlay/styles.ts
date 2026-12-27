@@ -79,6 +79,7 @@ export const READER_OVERLAY_CSS = `
 }
 
 .mineru-copy-overlay-root:not(.mineru-copy-select-panel-active):not(.mineru-copy-formula-menu-active).mineru-copy-mode-hover .mineru-copy-box:hover,
+.mineru-copy-mode-hover .mineru-copy-box:focus-within,
 .mineru-copy-mode-hover .mineru-copy-box-hovered,
 .mineru-copy-mode-hover .mineru-copy-box-actions-active {
   opacity: 1;
@@ -164,6 +165,7 @@ export const READER_OVERLAY_CSS = `
 }
 
 .mineru-copy-overlay-root:not(.mineru-copy-select-panel-active):not(.mineru-copy-formula-menu-active) .mineru-copy-box:hover .mineru-copy-box-actions,
+.mineru-copy-box:focus-within .mineru-copy-box-actions,
 .mineru-copy-box-hovered .mineru-copy-box-actions,
 .mineru-copy-box-actions-active .mineru-copy-box-actions,
 .mineru-copy-select-panel-open {
@@ -294,10 +296,18 @@ export const READER_OVERLAY_CSS = `
   top: calc(100% + 6px);
 }
 
-.mineru-copy-menu-group:hover .mineru-copy-menu,
-.mineru-copy-formula-menu-open .mineru-copy-menu,
-.mineru-copy-formula-copy-group:hover .mineru-copy-formula-menu,
-.mineru-copy-formula-menu-open .mineru-copy-formula-menu {
+.mineru-copy-box:focus-within {
+  z-index: 2147483002;
+}
+
+.mineru-copy-box:focus-visible,
+.mineru-copy-toolbar-button:focus-visible,
+.mineru-copy-menu-item:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+.mineru-copy-formula-menu-open .mineru-copy-menu {
   display: flex;
 }
 

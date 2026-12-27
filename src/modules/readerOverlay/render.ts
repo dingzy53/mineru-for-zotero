@@ -67,8 +67,11 @@ export function buildReaderOverlayRoot(
             layer.dataset.rendered = "true";
             const pageBoxes = boxesByLayer.get(layer) || [];
             const fragment = doc.createDocumentFragment();
-            for (const box of pageBoxes) {
-              fragment.append(createBoxElement(doc, box, selectionOptions));
+            for (const [index, box] of pageBoxes.entries()) {
+              const element = createBoxElement(doc, box, selectionOptions);
+              // One tab stop per page. Arrow keys move to the next box.
+              element.tabIndex = index === 0 ? 0 : -1;
+              fragment.append(element);
             }
             layer.append(fragment);
           }
@@ -93,6 +96,29 @@ export function buildReaderOverlayRoot(
     const layer = doc.createElement("div");
     layer.className = "mineru-copy-page-layer";
     layer.dataset.pageNumber = String(page.page);
+    layer.addEventListener("keydown", (input) => {
+      const event = input as KeyboardEvent;
+      const current = event.target as HTMLElement;
+      if (
+        current?.parentElement !== layer ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const next =
+        event.key === "ArrowDown"
+          ? current.nextElementSibling
+          : event.key === "ArrowUp"
+            ? current.previousElementSibling
+            : null;
+      if (!next) return;
+      stopOverlayActionEvent(event);
+      current.tabIndex = -1;
+      (next as HTMLElement).tabIndex = 0;
+      (next as HTMLElement).focus();
+    });
 
     const renderableBoxes = getRenderablePageBoxes(page.boxes);
     for (const box of renderableBoxes) {
@@ -153,6 +179,11 @@ export function createBoxElement(
   element.className = "mineru-copy-box";
   element.dataset.rawIndex = String(box.rawIndex);
   element.dataset.mineruBoxType = box.type;
+  element.setAttribute("role", "group");
+  element.setAttribute(
+    "aria-label",
+    `${formatBoxTypeLabel(box.type)} ${getBoxIndexLabel(box)}`,
+  );
   Object.assign(element.style, computeBoxStyle(box));
   setBoxSelectedClass(
     element,
@@ -275,7 +306,10 @@ export function createBoxActions(
     updateBoxActionPlacement(doc, actions);
   });
   actions.addEventListener("mouseleave", () => {
-    if (!isSelectPanelOpen(actions)) {
+    if (
+      !isSelectPanelOpen(actions) &&
+      !hasClassName(actions, "mineru-copy-formula-menu-open")
+    ) {
       setBoxActionsActive(actions, false);
     }
   });
@@ -294,13 +328,66 @@ function bindCopyMenuActiveState(
     return;
   }
 
-  copyControl.addEventListener("mouseenter", () => {
-    setFormulaMenuActive(doc, actions, selectionOptions, true);
-    updateBoxActionPlacement(doc, actions);
-  });
+  const trigger = copyControl.querySelectorAll(
+    ".mineru-copy-toolbar-button",
+  )[0] as HTMLButtonElement;
+  const menu = copyControl.querySelectorAll(
+    ".mineru-copy-menu",
+  )[0] as HTMLElement;
+  const items = Array.from(
+    menu.querySelectorAll(".mineru-copy-menu-item"),
+  ) as HTMLButtonElement[];
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", menu.title);
+  let open = false;
+  const display = (value: boolean) => {
+    if (open === value) return;
+    open = value;
+    trigger.setAttribute("aria-expanded", String(open));
+    setFormulaMenuActive(doc, actions, selectionOptions, open);
+    if (open) updateBoxActionPlacement(doc, actions);
+  };
+  const focusItem = (index: number) => {
+    display(true);
+    items[(index + items.length) % items.length]?.focus();
+  };
+  copyControl.addEventListener("mouseenter", () => display(true));
   copyControl.addEventListener("mouseleave", () => {
-    setFormulaMenuActive(doc, actions, selectionOptions, false);
+    if (!menu.contains(doc.activeElement)) display(false);
   });
+  copyControl.addEventListener("focusout", (event: Event) => {
+    if (
+      !copyControl.contains((event as FocusEvent).relatedTarget as Node | null)
+    )
+      display(false);
+  });
+  trigger.addEventListener("click", () => {
+    if (isTableBox(box) || getFormulaCopyAction() === "menu") focusItem(0);
+  });
+  copyControl.addEventListener("keydown", (event: Event) => {
+    const key = (event as KeyboardEvent).key;
+    const current = items.indexOf(event.target as HTMLButtonElement);
+    if (key === "Escape" && open) {
+      display(false);
+      trigger.focus();
+    } else if (key === "ArrowDown" || key === "Home") {
+      focusItem(key === "Home" ? 0 : current + 1);
+    } else if (key === "ArrowUp" || key === "End") {
+      focusItem(key === "End" || current < 0 ? -1 : current - 1);
+    } else return;
+    stopOverlayActionEvent(event);
+  });
+  for (const item of items) {
+    item.setAttribute("role", "menuitem");
+    item.tabIndex = -1;
+    item.addEventListener("click", () => {
+      const keyboard = doc.activeElement === item;
+      display(false);
+      if (keyboard) trigger.focus();
+    });
+  }
 }
 
 interface ToolbarButtonOptions {
