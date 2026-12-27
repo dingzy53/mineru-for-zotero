@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { refreshStatusTag, STATUS_TAGS } from "../src/modules/statusTags";
 import { syncResultToAgentFolder } from "../src/modules/agentSync";
 
 interface IndexEntry {
@@ -22,6 +23,29 @@ describe("agentSync", function () {
 
   afterEach(async function () {
     await IOUtils.remove(root, { recursive: true, ignoreAbsent: true });
+  });
+
+  it("refreshes only managed status tags and honors disabled tags", function () {
+    const tags = new Set<string>([
+      "MinerU: Layout",
+      "MinerU: My notes",
+      STATUS_TAGS.failed,
+    ]);
+    const item = {
+      getTags: () => [...tags].map((tag) => ({ tag })),
+      addTag: (tag: string) => tags.add(tag),
+      removeTag: (tag: string) => tags.delete(tag),
+    } as unknown as Zotero.Item;
+    assert.isTrue(refreshStatusTag(item, "precise", false));
+    assert.sameMembers([...tags], ["MinerU: Layout", "MinerU: My notes"]);
+    assert.isFalse(refreshStatusTag(item, "processing", false));
+    assert.isTrue(refreshStatusTag(item, "lite", true));
+    assert.isFalse(refreshStatusTag(item, "lite", true));
+    assert.isTrue(refreshStatusTag(item, "precise", true));
+    assert.sameMembers(
+      [...tags],
+      ["MinerU: Layout", "MinerU: My notes", STATUS_TAGS.precise],
+    );
   });
 
   it("syncs two PDFs of one item into separate folders and index entries", async function () {
@@ -63,7 +87,7 @@ describe("agentSync", function () {
     );
     for (const entry of index)
       assert.equal(
-        await readOwner(entry.markdownPath.split("/")[0]),
+        await readOwner((entry.markdownPath ?? "").split("/")[0]),
         entry.attachmentKey,
       );
   });

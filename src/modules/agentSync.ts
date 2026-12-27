@@ -1,3 +1,4 @@
+import { refreshStatusTag } from "./statusTags";
 import { getStatusTagsEnabled, getSyncFolder } from "../utils/prefs";
 import { joinNativePath, toNativePath } from "./mineruClient/path";
 import { taskStore } from "./taskStore";
@@ -368,16 +369,14 @@ export async function syncAllToAgentFolder(
       // 1. Update Tags (unless the user turned MinerU status tags off)
       if (getStatusTagsEnabled()) {
         try {
-          attachment.removeTag("MinerU: Processing ⏳");
-          attachment.removeTag("MinerU: Failed ❌");
-          if (ref.preciseReady) {
-            attachment.removeTag("MinerU: Lite ✅");
-            attachment.addTag("MinerU: Precise ✅", 1);
-          } else if (ref.liteReady) {
-            attachment.removeTag("MinerU: Precise ✅");
-            attachment.addTag("MinerU: Lite ✅", 1);
-          }
-          await attachment.saveTx();
+          if (
+            refreshStatusTag(
+              attachment,
+              ref.preciseReady ? "precise" : "lite",
+              true,
+            )
+          )
+            await attachment.saveTx();
         } catch (e) {
           // ignore tag errors
         }
@@ -410,6 +409,7 @@ export async function updateAllMinerUTags(
 ): Promise<number> {
   const statuses = await storage.listParseStatuses();
 
+  await taskStore.waitUntilLoaded();
   // Find all items with MinerU tags
   const search = new Zotero.Search();
   search.addCondition("tag", "contains", "MinerU:");
@@ -420,7 +420,6 @@ export async function updateAllMinerUTags(
     const item = await Zotero.Items.getAsync(id);
     if (!item) continue;
 
-    let changed = false;
     const ref = { libraryID: item.libraryID, key: item.key };
     const idKey = `${ref.libraryID}-${ref.key}`;
     const status = statuses.get(idKey);
@@ -429,31 +428,16 @@ export async function updateAllMinerUTags(
     const isRunning = task?.status === "running" || task?.status === "pending";
     const isFailed = task?.status === "failed";
 
-    // Remove existing MinerU tags
-    const tags = item
-      .getTags()
-      .filter(
-        (t: any) => typeof t.tag === "string" && t.tag.startsWith("MinerU:"),
-      );
-    for (const t of tags) {
-      item.removeTag(t.tag);
-      changed = true;
-    }
-
-    // Add correct tag based on state
-    if (isRunning) {
-      item.addTag("MinerU: Processing ⏳", 1);
-      changed = true;
-    } else if (status?.preciseReady) {
-      item.addTag("MinerU: Precise ✅", 1);
-      changed = true;
-    } else if (status?.liteReady) {
-      item.addTag("MinerU: Lite ✅", 1);
-      changed = true;
-    } else if (isFailed) {
-      item.addTag("MinerU: Failed ❌", 1);
-      changed = true;
-    }
+    const desired = isRunning
+      ? "processing"
+      : status?.preciseReady
+        ? "precise"
+        : status?.liteReady
+          ? "lite"
+          : isFailed
+            ? "failed"
+            : undefined;
+    const changed = refreshStatusTag(item, desired, getStatusTagsEnabled());
 
     if (changed) {
       await item.saveTx();

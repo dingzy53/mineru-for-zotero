@@ -1,3 +1,4 @@
+import { STATUS_TAGS, type StatusTag } from "./statusTags";
 import type { AttachmentRef } from "./domain";
 import type { FluentMessageId } from "../../typings/i10n";
 import { config } from "../../package.json";
@@ -494,16 +495,6 @@ async function defaultGetFileSize(
   const stat = await IOUtils.stat(filePath);
   return stat.size ?? 0;
 }
-
-/** MinerU status tags written to parsed attachments. */
-const STATUS_TAGS = {
-  processing: "MinerU: Processing ⏳",
-  precise: "MinerU: Precise ✅",
-  lite: "MinerU: Lite ✅",
-  failed: "MinerU: Failed ❌",
-} as const;
-
-type StatusTag = keyof typeof STATUS_TAGS;
 
 /**
  * Change the MinerU status tags of an attachment.

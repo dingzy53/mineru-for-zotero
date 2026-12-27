@@ -1,3 +1,4 @@
+import { STATUS_TAGS } from "./statusTags";
 import { config } from "../../package.json";
 import { createStorage, type StorageAdapter, toNativePath } from "./storage";
 import { syncResultToAgentFolder } from "./agentSync";
@@ -68,13 +69,7 @@ export interface ResultsManagerService {
   syncSelected?(entries: ParsedResultEntry[]): Promise<number>;
 }
 
-const MINERU_TAGS = [
-  "MinerU: Precise ✅",
-  "MinerU: Lite ✅",
-  "MinerU: Layout",
-  "MinerU: Processing ⏳",
-  "MinerU: Failed ❌",
-];
+const MINERU_TAGS = [...Object.values(STATUS_TAGS), "MinerU: Layout"];
 
 export async function scanAllResults(
   deps: ResultsManagerDependencies,
