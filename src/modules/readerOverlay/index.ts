@@ -98,18 +98,23 @@ export async function renderReaderOverlayForReader(
     return state;
   }
 
-  const windows = getReaderOverlayWindows(reader);
+  if (state.pendingRevision === revision || state.renderRevision !== revision) {
+    return state;
+  }
+
   const attachment = getReaderAttachmentRef(reader);
-  if (windows.length === 0 || !attachment) {
+  if (!attachment || getReaderOverlayWindows(reader).length === 0) {
     cleanupReaderOverlayRoot(state);
     state.root = null;
     return state;
   }
 
   let boxes: NormalizedBox[];
+  state.pendingRevision = revision;
   try {
     boxes = await createStorage(getMinerUStorageRoot()).readBoxes(attachment);
   } catch (error) {
+    if (!isCurrentRenderState(state, revision, mode)) return state;
     logReaderOverlayDiagnostic("failed to read MinerU boxes", {
       readerInstanceID: reader._instanceID,
       attachmentKey: attachment.key,
@@ -120,6 +125,8 @@ export async function renderReaderOverlayForReader(
     cleanupReaderOverlayRoot(state);
     state.root = null;
     return state;
+  } finally {
+    if (state.pendingRevision === revision) delete state.pendingRevision;
   }
 
   if (!isCurrentRenderState(state, revision, mode)) {
@@ -127,7 +134,8 @@ export async function renderReaderOverlayForReader(
   }
 
   cleanupReaderOverlayRoot(state);
-  for (const win of windows) {
+  // A split view can open or close while storage is reading the boxes.
+  for (const win of getReaderOverlayWindows(reader)) {
     const doc = win.document ?? null;
     if (!doc?.documentElement) {
       continue;

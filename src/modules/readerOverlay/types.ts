@@ -17,6 +17,7 @@ export interface ReaderOverlayState {
   cleanupPositioning: (() => void) | null;
   cleanupPositioningByWindow: Map<Window, () => void>;
   renderRevision: number;
+  pendingRevision?: number;
 }
 
 export interface ReaderOverlayBoxStyle {

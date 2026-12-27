@@ -1647,6 +1647,27 @@ describe("readerOverlay", function () {
     );
   });
 
+  it("skips window sync during reads and ignores a superseded failure", async function () {
+    const reader = createReader({
+      instanceID: "reader-old-request",
+      attachmentKey: "OLDMISSING",
+      views: [createView("primary")],
+    });
+    const pending = applyReaderOverlayMode(reader, "all");
+    const state = readerOverlay.getReaderOverlayStateForReader(reader);
+    assert.ok(state);
+    assert.isFalse(readerOverlay.readerOverlayNeedsWindowSync(reader));
+    // Change modes before the missing result is reported. The next toolbar
+    // refresh should be able to render the new mode.
+    setReaderOverlayModeForReader(reader, "hover");
+    state.renderRevision++;
+    assert.isTrue(readerOverlay.readerOverlayNeedsWindowSync(reader));
+    await pending;
+    assert.equal(state.mode, "hover");
+    assert.isUndefined(state.pendingRevision);
+    readerOverlay.destroyReaderOverlay(state.key);
+  });
+
   it("turns overlay mode off when boxes cannot be read", async function () {
     const originalGetMainWindow = Zotero.getMainWindow;
     (Zotero as any).getMainWindow = () => ({
