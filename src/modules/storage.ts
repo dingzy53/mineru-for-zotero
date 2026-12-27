@@ -1,3 +1,4 @@
+import { mapInBatches } from "../utils/concurrency";
 import type {
   AttachmentRef,
   LiteParseManifest,
@@ -141,21 +142,18 @@ export function createStorage(rootDir: string): StorageAdapter {
         return statuses;
       }
 
-      const children = await readDir(attachmentsDir);
-      for (const child of children) {
-        if (isTransientResultDir(child)) {
-          continue;
-        }
-        if (!isAttachmentResultDirName(child)) {
-          continue;
-        }
+      const children = (await readDir(attachmentsDir)).filter(
+        (child) =>
+          !isTransientResultDir(child) && isAttachmentResultDirName(child),
+      );
+      await mapInBatches(children, 8, async (child) => {
         const status = await readParseStatusFromAttachmentDir(
           joinPath(attachmentsDir, child),
         );
         if (status.preciseReady || status.liteReady) {
           statuses.set(child, status);
         }
-      }
+      });
       // readdir order varies by filesystem; sort by directory name for stable output.
       return new Map(
         [...statuses.entries()].sort(([a], [b]) =>

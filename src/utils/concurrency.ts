@@ -47,3 +47,17 @@ export function createConcurrencyLimiter(): ConcurrencyLimiter {
 function normalizeLimit(limit: number): number {
   return Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
 }
+
+/** Keep input order without queuing a promise for every paper in a library. */
+export async function mapInBatches<T, U>(
+  items: readonly T[],
+  limit: number,
+  mapper: (item: T) => Promise<U>,
+): Promise<U[]> {
+  const size = normalizeLimit(limit);
+  const results: U[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    results.push(...(await Promise.all(items.slice(i, i + size).map(mapper))));
+  }
+  return results;
+}

@@ -42,6 +42,33 @@ describe("Results Manager", function () {
       assert.strictEqual(results.length, 0);
     });
 
+    it("bounds outstanding scans and keeps tied results in input order", async function () {
+      const keys = Array.from({ length: 13 }, (_, i) => `KEY${i}`);
+      mockStorage.listParseStatuses = async () =>
+        new Map(
+          keys.map((key) => [
+            `1-${key}`,
+            { preciseReady: true, liteReady: false },
+          ]),
+        );
+      let active = 0;
+      let peak = 0;
+      mockStorage.getAttachmentDirSize = async ({ key }) => {
+        active++;
+        peak = Math.max(active, peak);
+        await Promise.resolve();
+        if (key === "KEY0") await Promise.resolve();
+        active--;
+        return 123;
+      };
+      const results = await scanAllResults(deps);
+      assert.deepEqual(
+        results.map((entry) => entry.key),
+        keys,
+      );
+      assert.equal(peak, 4);
+    });
+
     it("scanAllResults with valid entries returns correct data", async function () {
       mockStorage.listParseStatuses = async () =>
         new Map([
