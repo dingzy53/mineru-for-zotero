@@ -203,10 +203,12 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   ztoolkit.unregisterAll();
 }
 
-async function onShutdown(): Promise<void> {
-  // Flush any queued task-store writes (resume metadata etc.) before tearing
-  // down plugin chrome, so a later session can resume from a complete record.
+async function onAppShutdown(): Promise<void> {
   await taskStore.waitForPersistence();
+}
+
+async function onShutdown(): Promise<void> {
+  await onAppShutdown();
   Zotero.getMainWindows().forEach((win) => {
     removeMainWindowFTL(win);
     removeMainWindowStylesheet(win);
@@ -279,6 +281,7 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
 
 export default {
   onStartup,
+  onAppShutdown,
   onShutdown,
   onMainWindowLoad,
   onMainWindowUnload,

@@ -42,6 +42,9 @@ async function onMainWindowUnload({ window }, reason) {
 
 async function shutdown({ id, version, resourceURI, rootURI }, reason) {
   if (reason === APP_SHUTDOWN) {
+    // Zotero awaits shutdown. Flush resumable work while disk IO is still
+    // available, without touching windows that the host is already closing.
+    await Zotero.__addonInstance__?.hooks.onAppShutdown();
     return;
   }
 
