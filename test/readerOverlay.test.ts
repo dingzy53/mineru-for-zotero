@@ -1951,12 +1951,12 @@ describe("readerOverlay", function () {
       querySelector(selector: string) {
         return selector === "#viewerContainer" ? scrollContainer : null;
       },
-      elementFromPoint(clientX: number, clientY: number) {
+      elementsFromPoint(clientX: number, clientY: number) {
         assert.equal(clientX, 10);
         assert.equal(clientY, 20);
         assert.notEqual(root.style.display, "none");
-        assert.equal(root.style.pointerEvents, "none");
-        return underlying;
+        assert.isUndefined(root.style.pointerEvents);
+        return [target, root, underlying];
       },
       documentElement: null,
       body: null,

@@ -626,18 +626,24 @@ export function forwardWheelToUnderlyingElement(
   root: HTMLElement,
   event: WheelEvent,
 ): boolean {
-  const elementFromPoint = doc.elementFromPoint?.bind(doc);
-  if (!elementFromPoint) {
-    return false;
-  }
-
   let target: Element | null;
-  const restoreOverlayHitTesting = disableOverlayHitTesting(root);
-  try {
-    target = elementFromPoint(event.clientX, event.clientY);
-  } finally {
-    restoreOverlayHitTesting();
-  }
+  if (typeof doc.elementsFromPoint === "function") {
+    target =
+      doc
+        .elementsFromPoint(event.clientX, event.clientY)
+        .find((element) => element !== root && !root.contains(element)) ?? null;
+  } else if (doc.elementFromPoint) {
+    // Compatibility with older reader documents that lack elementsFromPoint.
+    const previous = root.style.pointerEvents;
+    root.classList?.add("mineru-copy-wheel-through");
+    root.style.pointerEvents = "none";
+    try {
+      target = doc.elementFromPoint(event.clientX, event.clientY);
+    } finally {
+      root.style.pointerEvents = previous;
+      root.classList?.remove("mineru-copy-wheel-through");
+    }
+  } else return false;
 
   if (!target || root.contains(target)) {
     return false;
@@ -671,25 +677,6 @@ export function forwardWheelToUnderlyingElement(
     forwardedWheelEvents.delete(forwarded);
   }
   return true;
-}
-
-/** Temporarily disables overlay hit testing to avoid toolbar flicker when forwarding wheel events. */
-function disableOverlayHitTesting(root: HTMLElement): () => void {
-  const elements = [root, ...Array.from(root.querySelectorAll?.("*") ?? [])];
-  const previousPointerEvents = elements.map((element) => ({
-    element: element as HTMLElement,
-    pointerEvents: (element as HTMLElement).style.pointerEvents,
-  }));
-
-  for (const { element } of previousPointerEvents) {
-    element.style.pointerEvents = "none";
-  }
-
-  return () => {
-    for (const { element, pointerEvents } of previousPointerEvents) {
-      element.style.pointerEvents = pointerEvents;
-    }
-  };
 }
 
 /** Resolves WheelEvent constructor from the reader window when absent in the plugin global. */

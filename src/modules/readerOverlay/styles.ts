@@ -23,7 +23,7 @@ export const READER_OVERLAY_CSS = `
   pointer-events: none;
 }
 
-.mineru-copy-page-layer {
+.mineru-copy-wheel-through * {\n  pointer-events: none !important;\n}\n\n.mineru-copy-page-layer {
   position: fixed;
   pointer-events: none;
 }
