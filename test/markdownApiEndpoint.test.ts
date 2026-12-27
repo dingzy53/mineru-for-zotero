@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { ensureServerStatusText } from "../src/modules/serverStatus";
 import { version } from "../package.json";
 import {
   createMarkdownQueryEndpoint,
@@ -427,6 +428,15 @@ describe("markdownApiEndpoint", function () {
       String(missing[2]),
       "Missing required parameter: collection",
     );
+  });
+
+  it("fills HTTP reason phrases without replacing host definitions", function () {
+    const codes: Record<number, string> = { 401: "Native" };
+    ensureServerStatusText(codes);
+    ensureServerStatusText(codes);
+    assert.equal(codes[401], "Native");
+    assert.equal(codes[405], "Method Not Allowed");
+    assert.equal(codes[202], "Accepted");
   });
 
   it("rejects non-POST parse triggers", async function () {

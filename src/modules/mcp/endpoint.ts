@@ -1,5 +1,6 @@
 // Adapted from zotero-S2 (src/http/endpoints.ts at c5370a1).
 
+import { ensureServerStatusText } from "../serverStatus";
 import { BUILD } from "../../utils/build";
 import {
   getMcpEnabled,
@@ -125,18 +126,8 @@ export function createMcpEndpointClass(
   };
 }
 
-/** Reason phrases Zotero's server lacks; without one it sends "undefined". */
-const EXTRA_STATUS_TEXT: Record<number, string> = {
-  202: "Accepted",
-  401: "Unauthorized",
-  405: "Method Not Allowed",
-};
-
 export function registerMcpEndpoint(): void {
-  const codes = Zotero.Server.responseCodes as Record<number, string>;
-  for (const [code, text] of Object.entries(EXTRA_STATUS_TEXT)) {
-    codes[Number(code)] ??= text;
-  }
+  ensureServerStatusText();
   (Zotero.Server.Endpoints as Record<string, unknown>)[MCP_PATH] =
     createMcpEndpointClass();
 }

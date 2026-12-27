@@ -1,4 +1,5 @@
 import { collectionPaths, type SearchCollection } from "./collections";
+import { ensureServerStatusText } from "../serverStatus";
 import { version as pluginVersion } from "../../../package.json";
 import { getMarkdownApiEnabled } from "../../utils/prefs";
 import { getMinerUStorageRoot } from "../storageLocation";
@@ -65,6 +66,7 @@ export function getMarkdownQueryService(): MarkdownQueryService {
  * the `apiEnabled` preference.
  */
 export function registerMarkdownQueryApiEndpoint(): void {
+  ensureServerStatusText();
   const EndpointClass = createMarkdownQueryEndpointClass(
     getMarkdownQueryService(),
   );
