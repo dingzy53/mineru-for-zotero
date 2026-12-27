@@ -498,6 +498,31 @@ describe("markdownApiEndpoint", function () {
       );
     });
 
+    it("accepts paths from a recursive listing with either kind of parent reference", function () {
+      const tree = {
+        getByLibrary(library: number, recursive?: boolean) {
+          assert.equal(library, 1);
+          assert.isTrue(recursive);
+          return [
+            { id: 1, key: "TOP", name: "Research" },
+            { id: 2, key: "SUB", name: "Reading", parentKey: "TOP" },
+            { id: 3, key: "SUB2", name: "Reading", parentID: 2 },
+          ];
+        },
+      };
+      assert.equal(resolveSearchCollection(1, "research/READING", tree).id, 2);
+      assert.equal(
+        resolveSearchCollection(1, "Research/Reading/Reading", tree).id,
+        3,
+      );
+      assert.equal(resolveSearchCollection(1, "sub2", tree).id, 3);
+      assert.throws(
+        () => resolveSearchCollection(1, "Reading", tree),
+        MarkdownQueryError,
+        /Several collections/,
+      );
+    });
+
     it("rejects an unknown collection instead of searching the whole library", function () {
       let error: unknown;
       try {

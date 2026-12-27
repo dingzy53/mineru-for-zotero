@@ -1,3 +1,4 @@
+import { collectionPaths, type SearchCollection } from "./collections";
 import { version as pluginVersion } from "../../../package.json";
 import { getMarkdownApiEnabled } from "../../utils/prefs";
 import { getMinerUStorageRoot } from "../storageLocation";
@@ -311,23 +312,17 @@ async function searchItems(input: ItemSearchInput): Promise<ZoteroItemLike[]> {
   return items;
 }
 
-interface SearchCollection {
-  id: number;
-  key: string;
-  name?: string;
-}
-
 /** The parts of `Zotero.Collections` used to resolve a collection filter. */
 export interface SearchCollectionLookup {
   getByLibraryAndKey?(
     libraryID: number,
     key: string,
   ): SearchCollection | false | undefined;
-  getByLibrary?(libraryID: number): SearchCollection[];
+  getByLibrary?(libraryID: number, recursive?: boolean): SearchCollection[];
 }
 
 /**
- * Resolve the `collection` search filter by key or case-insensitive name.
+ * Resolve the `collection` search filter by key, full path or unambiguous name.
  *
  * An unknown collection is an error: dropping the filter would silently
  * search the whole library and present those items as the folder's contents.
@@ -346,15 +341,25 @@ export function resolveSearchCollection(
   if (byKey) {
     return byKey;
   }
-  const all = collections?.getByLibrary?.(libraryID);
-  const target = collectionParam.toLowerCase();
-  const byName = (Array.isArray(all) ? all : []).find(
-    (collection) =>
-      String(collection.key).toLowerCase() === target ||
-      String(collection.name).toLowerCase() === target,
+  const all = collections?.getByLibrary?.(libraryID, true) ?? [];
+  const target = collectionParam.trim().toLowerCase();
+  const keyMatch = all.find((col) => col.key.toLowerCase() === target);
+  if (keyMatch) return keyMatch;
+
+  const pathOf = collectionPaths(all);
+  const matches = all.filter(
+    (col) =>
+      col.name?.toLowerCase() === target ||
+      (target.includes("/") && pathOf(col).toLowerCase() === target),
   );
-  if (byName) {
-    return byName;
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    throw new MarkdownQueryError(
+      "ambiguous-collection",
+      400,
+      `Several collections match "${collectionParam}". Use a collection key or full path.`,
+      matches.map((col) => ({ key: col.key, path: pathOf(col) })),
+    );
   }
   throw new MarkdownQueryError(
     "collection-not-found",

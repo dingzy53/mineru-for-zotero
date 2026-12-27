@@ -305,7 +305,7 @@ Common parameters:
 | `parentKey`             | `collections`                                                  | Optional parent collection key.                                            |
 | `title`                 | `search`                                                       | Title keyword used to find candidate Zotero items.                         |
 | `creator`               | `search`                                                       | Creator/author substring to match.                                         |
-| `collection`            | `search`, `status`                                             | Collection name or key to filter within a folder. Required for `status`.   |
+| `collection`            | `search`, `status`                                             | Key, full path (`Parent/Child`) or unique name. Required for `status`.     |
 | `includeSubcollections` | `status`                                                       | Also report items in the collection's subcollections (`true`).             |
 | `tag`                   | `search`                                                       | Exact tag to filter.                                                       |
 | `abstract`              | `search`                                                       | Abstract keyword to search.                                                |
@@ -333,7 +333,8 @@ Common error codes:
 - `api-disabled`: the local Markdown query API is not enabled in settings.
 - `invalid-request`: a required parameter is missing or invalid; `/parse` also returns it for non-`POST` requests.
 - `ambiguous-attachment`: the regular item has multiple PDFs; pass `attachmentKey`.
-- `collection-not-found`: the `collection` search filter matches no collection key or name in the library; list them with `/collections`.
+- `collection-not-found`: the search filter matches no collection key, path or name in the library.
+- `ambiguous-collection` means multiple collections matched. Use a key from `/collections`.
 - `parse-result-not-found`: the target PDF has no usable parse result yet; parse it in Zotero or through `/parse` first.
 - `section-not-found`: the section path does not match; run `granularity=headings` first to inspect exact paths.
 - `missing-query`: `granularity=search` was used without `q`.

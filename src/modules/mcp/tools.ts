@@ -62,7 +62,7 @@ const plain: JSONSchema = {
 const collectionRef: JSONSchema = {
   type: "string",
   description:
-    "Collection key or exact name, from mineru_list_collections. Prefer the key when two collections share a name.",
+    "Collection key, full path or exact name from mineru_list_collections. Prefer the key when two collections share a name.",
 };
 
 function library(args: Record<string, any>, ctx: ToolContext): number {

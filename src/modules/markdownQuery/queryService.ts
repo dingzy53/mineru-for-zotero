@@ -282,6 +282,7 @@ export function createMarkdownQueryService(deps: {
       ) {
         const rawCols = (Zotero as any).Collections.getByLibrary(
           input.libraryID,
+          true,
         );
         let collections: CollectionSummary[] = rawCols.map((col: any) => ({
           id: Number(col.id),
