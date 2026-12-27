@@ -2,11 +2,16 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   # The Zotero release the tests run in. Keep it within strict_min_version …
@@ -16,62 +21,56 @@ env:
 jobs:
   lint:
     runs-on: ubuntu-latest
-    env:
-      GITHUB_TOKEN: ${{ secrets.GitHub_TOKEN }}
     steps:
-      - name: Setup JS
-        uses: zotero-plugin-dev/workflows/setup-js@v1.1.0
-      - name: Run Lint
-        run: npm run lint:check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint:check
+      # The stdio bridge is plain Node: no Zotero needed
+      - run: npm run test:bridge
+      - run: npm run test:offline
 
   build:
     runs-on: ubuntu-latest
-    env:
-      GITHUB_TOKEN: ${{ secrets.GitHub_TOKEN }}
     steps:
-      - name: Setup JS
-        uses: zotero-plugin-dev/workflows/setup-js@v1.1.0
-      - name: Run Build
-        run: npm run build
-      - name: Upload build result
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: build-result
-          path: .scaffold/build
-
-  # Standalone node:test suites. They use only Node.js built-ins (no npm
-  # dependencies) and never launch Zotero, so this job stays fast and runs
-  # independently of the Zotero test job.
-  node-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "lts/*"
-      - name: Run standalone node:test suites
-        run: node --test test/mcpBridge.test.mjs scripts/fix-zotero-connector-port.test.mjs
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: xpi
+          path: .scaffold/build/*.xpi
+          if-no-files-found: error
 
-  # `zotero-plugin test` builds the plugin into `.scaffold/build` itself before
-  # launching Zotero, so this job needs neither the `build` job's artifact nor a
-  # `needs: [build]` dependency on it.
   test:
     # Scaffold's headless setup installs its apt dependencies only on 24.04
     runs-on: ubuntu-24.04
-    env:
-      GITHUB_TOKEN: ${{ secrets.GitHub_TOKEN }}
     steps:
-      - name: Setup JS
-        uses: zotero-plugin-dev/workflows/setup-js@v1.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
       - name: Install Zotero ${{ env.ZOTERO_VERSION }}
-        # Otherwise scaffold downloads the beta channel, so a Zotero beta
-        # regression would turn CI red without a change here
+        # Otherwise scaffold downloads the beta channel, which may be a newer
+        # major version that ignores strict_max_version
         run: |
           curl -fsSL -o "$RUNNER_TEMP/zotero.tar.xz" \
             "https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64&version=$ZOTERO_VERSION"
           tar -xf "$RUNNER_TEMP/zotero.tar.xz" -C "$RUNNER_TEMP"
           echo "ZOTERO_PLUGIN_ZOTERO_BIN_PATH=$RUNNER_TEMP/Zotero_linux-x86_64/zotero" >> "$GITHUB_ENV"
-      - name: Run Zotero tests
-        run: npm run test
+      - run: npm test -- --no-watch --exit-on-finish
