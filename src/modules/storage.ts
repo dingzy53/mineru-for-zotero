@@ -201,15 +201,14 @@ export function createStorage(rootDir: string): StorageAdapter {
       // Boxes from an older normalizer: refresh them from the raw result once
       // and stamp the manifest, instead of re-reading and re-normalizing the
       // (possibly tens of MB) raw result on every read.
-      const refreshed = await repairDuplicateRawIndexes(
-        dir,
-        await refreshStaleBoxes(
-          dir,
-          boxes as NormalizedBox[],
-          manifest.chunkPageCounts,
-        ),
-      );
+      const refreshed = await refreshStaleBoxes(dir, manifest.chunkPageCounts);
+      if (!refreshed) {
+        // Sync may restore the raw file later. Do not stamp cached boxes as
+        // current until a refresh actually reaches disk.
+        return repairDuplicateRawIndexes(dir, boxes as NormalizedBox[]);
+      }
       try {
+        await writeJson(joinPath(dir, BOXES_FILE), refreshed);
         await writeJson(joinPath(dir, MANIFEST_FILE), {
           ...manifest,
           boxesVersion: BOX_NORMALIZER_VERSION,
@@ -693,27 +692,15 @@ async function validateReadyDir(dir: string): Promise<void> {
 
 async function refreshStaleBoxes(
   dir: string,
-  boxes: NormalizedBox[],
   chunkPageCounts?: number[],
-): Promise<NormalizedBox[]> {
-  let rawResult: unknown;
+): Promise<NormalizedBox[] | null> {
   try {
-    rawResult = await readJson(joinPath(dir, RAW_RESULT_FILE));
+    const raw = await readJson(joinPath(dir, RAW_RESULT_FILE));
+    const refreshed = normalizeStoredBoxes(raw, chunkPageCounts);
+    return refreshed.length ? refreshed : null;
   } catch {
-    return boxes;
+    return null;
   }
-
-  const refreshed = normalizeStoredBoxes(rawResult, chunkPageCounts);
-  if (refreshed.length === 0) {
-    return boxes;
-  }
-
-  if (JSON.stringify(boxes) === JSON.stringify(refreshed)) {
-    return boxes;
-  }
-
-  await writeJson(joinPath(dir, BOXES_FILE), refreshed);
-  return refreshed;
 }
 
 /**

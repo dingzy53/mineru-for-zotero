@@ -1068,6 +1068,39 @@ describe("storage", function () {
     assert.deepEqual(await storage.readBoxes(attachment), [normalizedBoxes[0]]);
   });
 
+  it("retries normalization after sync restores a damaged raw file", async function () {
+    const storage = createStorage(rootDir);
+    const attachment = {
+      id: 1,
+      key: "RESTORED",
+      libraryID: 12,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    await writeResultOrFail(storage, {
+      attachment,
+      mineruTaskID: "partial",
+      rawResult: mineruResultFixture,
+      markdown: "Body",
+      boxes: [normalizedBoxes[0]],
+    });
+    await markWrittenByOlderVersion(storage, attachment);
+    const file = joinPath(
+      resolveTmpPath(storage.getAttachmentDir(attachment)),
+      "mineru-result.json",
+    );
+    await writeText(file, "{");
+    assert.deepEqual(await storage.readBoxes(attachment), [normalizedBoxes[0]]);
+    assert.isUndefined((await storage.readManifest(attachment)).boxesVersion);
+    await writeText(file, JSON.stringify(mineruResultFixture));
+    assert.lengthOf(await storage.readBoxes(attachment), 3);
+    assert.equal(
+      (await storage.readManifest(attachment)).boxesVersion,
+      BOX_NORMALIZER_VERSION,
+    );
+  });
+
   it("stamps the normalizer version after refreshing an older result", async function () {
     const storage = createStorage(rootDir);
     const attachment = {
