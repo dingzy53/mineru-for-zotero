@@ -147,7 +147,7 @@ export function createV1MinerUClient(
   // answers 503, and remembering that would pick the wrong protocol for the
   // lifetime of this client.
   let health: V1Health | undefined;
-  let cachedFileID: string | null = null;
+  let cachedUpload: { filePath: string; fileID: string } | null = null;
   // Tasks API: the size and hash of the PDF, so later chunks of the same PDF
   // neither reread it nor upload it again (the server reuses bytes it already
   // has for a known sha256sum).
@@ -208,8 +208,8 @@ export function createV1MinerUClient(
     filePath: string,
     onProgress?: UploadProgress,
   ): Promise<string> => {
-    if (cachedFileID) {
-      return cachedFileID;
+    if (cachedUpload?.filePath === filePath) {
+      return cachedUpload.fileID;
     }
     const bytes = normalizeBinary(await readPdfBytes(readBinary, filePath));
     const digest = await sha256Hex(bytes);
@@ -231,8 +231,8 @@ export function createV1MinerUClient(
     );
 
     if (response.status === "completed" && response.file?.id) {
-      cachedFileID = response.file.id;
-      return cachedFileID;
+      cachedUpload = { filePath, fileID: response.file.id };
+      return response.file.id;
     }
 
     const uploadURL = response.upload_url;
@@ -265,7 +265,7 @@ export function createV1MinerUClient(
         "MinerU upload completion response missing file id",
       );
     }
-    cachedFileID = fileID;
+    cachedUpload = { filePath, fileID };
     return fileID;
   };
 
@@ -404,9 +404,13 @@ export function createV1MinerUClient(
     }
   };
 
-  const describePdf = async (filePath: string): Promise<PdfDigest> => {
+  // Hold the initial bytes only until this task's PUT finishes. Keeping the
+  // full PDF in the digest cache would retain up to 200 MB during polling.
+  const describePdf = async (
+    filePath: string,
+  ): Promise<{ digest: PdfDigest; data?: Uint8Array }> => {
     if (cachedDigest?.filePath === filePath) {
-      return cachedDigest;
+      return { digest: cachedDigest };
     }
     const bytes = normalizeBinary(await readPdfBytes(readBinary, filePath));
     const digest: PdfDigest = {
@@ -415,7 +419,7 @@ export function createV1MinerUClient(
       sha256: await sha256Hex(bytes),
     };
     cachedDigest = digest;
-    return digest;
+    return { digest, data: bytes };
   };
 
   const fetchTask = (taskID: string, stage: string) =>
@@ -445,7 +449,7 @@ export function createV1MinerUClient(
     pageRange?: string,
     onProgress?: UploadProgress,
   ): Promise<{ taskID: string }> => {
-    const pdf = await describePdf(filePath);
+    const { digest: pdf, data } = await describePdf(filePath);
     const file: Record<string, unknown> = {
       file_name: taskFileName(filePath),
       bytes: pdf.bytes,
@@ -482,7 +486,8 @@ export function createV1MinerUClient(
     const upload = created.files?.[0]?.upload;
     if (upload?.url) {
       try {
-        const bytes = normalizeBinary(await readPdfBytes(readBinary, filePath));
+        const bytes =
+          data ?? normalizeBinary(await readPdfBytes(readBinary, filePath));
         const resolvedURL = resolveUploadURL(baseURL, upload.url);
         const headers = sameOriginUploadHeaders(
           baseURL,

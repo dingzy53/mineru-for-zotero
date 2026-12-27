@@ -419,7 +419,12 @@ describe("mineruClient (V1)", function () {
         if (call.url.endsWith("/v1/uploads")) {
           return jsonResponse({
             status: "completed",
-            file: { id: "file-dedup" },
+            file: {
+              id:
+                JSON.parse(String(call.body)).filename === "b.pdf"
+                  ? "file-b"
+                  : "file-dedup",
+            },
           });
         }
         if (call.url.endsWith("/v1/parse/jobs")) {
@@ -441,6 +446,17 @@ describe("mineruClient (V1)", function () {
     assert.deepEqual(jobBody.files, [
       { source: { type: "file_id", file_id: "file-dedup" } },
     ]);
+    await client.submitPdf("C:/tmp/a.pdf");
+    await client.submitPdf("C:/tmp/b.pdf");
+    assert.lengthOf(
+      calls.filter((call) => call.url.endsWith("/v1/uploads")),
+      2,
+    );
+    const jobs = calls.filter((call) => call.url.endsWith("/v1/parse/jobs"));
+    assert.deepEqual(
+      jobs.map((call) => JSON.parse(String(call.body)).files[0].source.file_id),
+      ["file-dedup", "file-dedup", "file-b"],
+    );
   });
 
   it("maps V1 job statuses to plugin statuses", async function () {
@@ -877,44 +893,55 @@ describe("mineruClient (V1)", function () {
       assert.equal(taskFileName("/tmp/noext"), "noext.pdf");
     });
 
-    it("creates a task and uploads the PDF to its upload link", async function () {
+    it("creates a task and uploads the same bytes that were hashed", async function () {
       const calls: RecordedCall[] = [];
-      const client = tasksClient((call) => {
-        if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
-          return jsonResponse(
-            {
-              task_id: "task-1",
-              status: "waiting-file",
-              files: [
-                {
-                  file_id: "file-1",
-                  file_name: "a.pdf",
-                  status: "waiting-file",
-                  upload: {
-                    url: `${LOCAL_BASE}/v1/tasks/task-1/uploads/file-1`,
-                    headers: { "Content-Type": "application/octet-stream" },
-                    expires_at: 1,
+      let reads = 0;
+      const client = tasksClient(
+        (call) => {
+          if (call.method === "POST" && call.url.endsWith("/v1/tasks")) {
+            return jsonResponse(
+              {
+                task_id: "task-1",
+                status: "waiting-file",
+                files: [
+                  {
+                    file_id: "file-1",
+                    file_name: "a.pdf",
+                    status: "waiting-file",
+                    upload: {
+                      url: `${LOCAL_BASE}/v1/tasks/task-1/uploads/file-1`,
+                      headers: { "Content-Type": "application/octet-stream" },
+                      expires_at: 1,
+                    },
                   },
-                },
-              ],
-            },
-            202,
-          );
-        }
-        if (call.method === "PUT" && call.url.endsWith("/uploads/file-1")) {
-          return jsonResponse({
-            task_id: "task-1",
-            file_id: "file-1",
-            status: "pending",
-          });
-        }
-        throw new Error(`unexpected ${call.method} ${call.url}`);
-      }, calls);
+                ],
+              },
+              202,
+            );
+          }
+          if (call.method === "PUT" && call.url.endsWith("/uploads/file-1")) {
+            return jsonResponse({
+              task_id: "task-1",
+              file_id: "file-1",
+              status: "pending",
+            });
+          }
+          throw new Error(`unexpected ${call.method} ${call.url}`);
+        },
+        calls,
+        {
+          readBinary: async () => {
+            reads++;
+            return new Uint8Array([37, 80, 68, 70]);
+          },
+        },
+      );
 
       const result = await client.submitPdf("C:/tmp/a.pdf", {
         pageRange: "1-200",
       });
 
+      assert.equal(reads, 1);
       assert.deepEqual(result, { taskID: "task-1" });
       assert.isEmpty(
         calls.filter(
