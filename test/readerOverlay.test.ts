@@ -1014,7 +1014,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "First"), createBox(1, "text", "Second")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButtons = findElementsByDataAction(root, "select-copy");
     const actions = findElementsByClass(root, "mineru-copy-box-actions");
@@ -1087,7 +1087,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "First"), createBox(1, "text", "Second")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButtons = findElementsByDataAction(root, "select-copy");
     const actions = findElementsByClass(root, "mineru-copy-box-actions");
@@ -1146,7 +1146,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "Left edge"), createBox(1, "text", "Right edge")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButtons = findElementsByDataAction(root, "select-copy");
     const actions = findElementsByClass(root, "mineru-copy-box-actions");
@@ -1177,7 +1177,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "Movable edge")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButton = findElementsByDataAction(root, "select-copy")[0];
     const actions = findElementsByClass(root, "mineru-copy-box-actions")[0];
@@ -1212,7 +1212,7 @@ describe("readerOverlay", function () {
       [createBox(0, "text", "Internal target")],
       "hover",
     );
-    doc.body.append(root);
+    doc.body!.append(root);
 
     const selectButton = findElementsByDataAction(root, "select-copy")[0];
     const actions = findElementsByClass(root, "mineru-copy-box-actions")[0];
@@ -1466,7 +1466,7 @@ describe("readerOverlay", function () {
     const parentDoc = createDocumentStub();
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       getComputedStyle() {
         return {
           getPropertyValue(name: string) {
@@ -1514,7 +1514,7 @@ describe("readerOverlay", function () {
     let textColor = "rgb(32, 32, 32)";
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       getComputedStyle() {
         return {
           getPropertyValue(name: string) {
@@ -1567,7 +1567,7 @@ describe("readerOverlay", function () {
     let textColor = "rgb(32, 32, 32)";
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       getComputedStyle() {
         return {
           getPropertyValue(name: string) {
@@ -1615,11 +1615,11 @@ describe("readerOverlay", function () {
   it("refreshes overlay theme styles during positioning ticks", function () {
     const doc = createDocumentStub();
     const parentDoc = createDocumentStub();
-    let intervalCallback: (() => void) | null = null;
+    let intervalCallback: (() => void) | undefined;
     let toolbarColor = "rgb(252, 252, 252)";
     const parentWindow = {
       document: parentDoc,
-      parent: null,
+      parent: null as object | null,
       addEventListener() {},
       removeEventListener() {},
       getComputedStyle() {
@@ -1753,7 +1753,7 @@ describe("readerOverlay", function () {
       attachmentKey: "BODYMOUNT",
       views: [createView("primary")],
     });
-    Object.assign(reader._iframeWindow.document, doc);
+    Object.assign(reader._iframeWindow!.document, doc);
     await createStorage(getMinerUStorageRoot()).writeResult({
       attachment: {
         id: 1,
@@ -1786,7 +1786,7 @@ describe("readerOverlay", function () {
       attachmentKey: "PANELSTATE",
       views: [createView("primary")],
     });
-    Object.assign(reader._iframeWindow.document, doc);
+    Object.assign(reader._iframeWindow!.document, doc);
     await createStorage(getMinerUStorageRoot()).writeResult({
       attachment: {
         id: 1,
@@ -1918,7 +1918,7 @@ describe("readerOverlay", function () {
   });
 
   it("forwards wheel events over overlay boxes to the reader scroll container", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const target = {} as Node;
     const scrollCalls: ScrollToOptions[] = [];
     const root = {
@@ -1986,7 +1986,7 @@ describe("readerOverlay", function () {
   });
 
   it("redispatches wheel events over overlay boxes to the underlying PDF element", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const target = {} as Node;
     const dispatched: WheelEvent[] = [];
     const underlying = {
@@ -2083,7 +2083,7 @@ describe("readerOverlay", function () {
   });
 
   it("does not forward a redispatched wheel event recursively", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const target = {} as Node;
     const dispatched: WheelEvent[] = [];
     const underlying = {
@@ -2180,8 +2180,8 @@ describe("readerOverlay", function () {
 
   it("keeps overlay pointer events active across transient blur while a modifier is held", function () {
     const listeners = new Map<string, EventListener[]>();
-    let blurTimeout: TimerHandler | null = null;
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    let blurTimeout: TimerHandler | undefined;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const doc = {
       querySelector() {
         return null;
@@ -2260,7 +2260,7 @@ describe("readerOverlay", function () {
   it("selects a box from reader window capture when modifier keydown is missed", function () {
     const winListeners = new Map<string, EventListener[]>();
     const docListeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const box = createFakeElement();
     box.className = "mineru-copy-box";
     box.dataset.rawIndex = "7";
@@ -2462,7 +2462,7 @@ describe("readerOverlay", function () {
   it("enables overlay box pointer events from the parent reader window before pointerdown", function () {
     const childListeners = new Map<string, EventListener[]>();
     const parentListeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const doc = {
       querySelector() {
         return null;
@@ -2519,7 +2519,7 @@ describe("readerOverlay", function () {
         }
       }
     };
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2610,7 +2610,7 @@ describe("readerOverlay", function () {
 
   it("coalesces hover hit testing to the latest mouse position per hover update", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     let rectReads = 0;
     firstBox.className = "mineru-copy-box";
@@ -2737,7 +2737,12 @@ describe("readerOverlay", function () {
           });
           change = (isIntersecting) =>
             this.callback(
-              [{ target, isIntersecting } as IntersectionObserverEntry],
+              [
+                {
+                  target,
+                  isIntersecting,
+                } as unknown as IntersectionObserverEntry,
+              ],
               this as unknown as IntersectionObserver,
             );
         }
@@ -2806,7 +2811,7 @@ describe("readerOverlay", function () {
 
     assert.equal(
       findBoxAtPoint(root as unknown as HTMLElement, 40, 40),
-      firstBox,
+      firstBox as unknown as HTMLElement,
     );
     assert.equal(firstBoxRectReads, 1);
     assert.equal(secondPageRectReads, 0);
@@ -2814,7 +2819,7 @@ describe("readerOverlay", function () {
 
   it("keeps a box hovered while moving through the action gap", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const box = createFakeElement();
     box.className = "mineru-copy-box";
     box.getBoundingClientRect = () =>
@@ -2853,7 +2858,7 @@ describe("readerOverlay", function () {
 
   it("keeps the current box hovered when its actions overlap a later box", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2894,7 +2899,7 @@ describe("readerOverlay", function () {
 
   it("keeps the actions owner hovered when mousemove targets its toolbar over another box", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2937,7 +2942,7 @@ describe("readerOverlay", function () {
 
   it("prioritizes any visible actions rect over a lower box hit", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -2979,7 +2984,7 @@ describe("readerOverlay", function () {
 
   it("keeps the active actions owner hovered over a lower box hit", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box mineru-copy-box-actions-active";
     firstBox.getBoundingClientRect = () =>
@@ -3021,7 +3026,7 @@ describe("readerOverlay", function () {
 
   it("keeps the formula box hovered while moving through its dropdown menu", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -3067,7 +3072,7 @@ describe("readerOverlay", function () {
 
   it("prioritizes an active formula dropdown over a later hovered box", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box mineru-copy-box-actions-active";
     firstBox.getBoundingClientRect = () =>
@@ -3111,7 +3116,7 @@ describe("readerOverlay", function () {
 
   it("does not hover lower boxes while a formula dropdown is open", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box";
     firstBox.getBoundingClientRect = () =>
@@ -3159,7 +3164,7 @@ describe("readerOverlay", function () {
 
   it("does not hover other boxes while a selectable copy panel is open", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const firstBox = createFakeElement();
     firstBox.className = "mineru-copy-box mineru-copy-box-actions-active";
     firstBox.getBoundingClientRect = () =>
@@ -3221,7 +3226,7 @@ describe("readerOverlay", function () {
 
   it("suppresses hover in roots without an open panel while any selectable copy panel is active", function () {
     const listeners = new Map<string, EventListener[]>();
-    const root = createFakeElement() as unknown as HTMLDivElement;
+    const root = createFakeElement() as unknown as HTMLDivElement & FakeElement;
     const box = createFakeElement();
     box.className = "mineru-copy-box";
     box.getBoundingClientRect = () =>
@@ -3263,7 +3268,7 @@ describe("readerOverlay", function () {
     });
 
     try {
-      let wheelListener: ((event: WheelEvent) => void) | null = null;
+      let wheelListener: ((event: WheelEvent) => void) | undefined;
       const target = {} as Node;
       const dispatched: WheelEvent[] = [];
       const underlying = {
@@ -3364,7 +3369,7 @@ describe("readerOverlay", function () {
   });
 
   it("leaves wheel events inside selectable copy panels to the textarea", function () {
-    let wheelListener: ((event: WheelEvent) => void) | null = null;
+    let wheelListener: ((event: WheelEvent) => void) | undefined;
     const panel = createFakeElement() as unknown as Node;
     const root = {
       contains(node: Node) {
@@ -3877,7 +3882,7 @@ describe("readerOverlay", function () {
       boxesForSelection,
       "all",
       state,
-    ) as unknown as FakeElement;
+    );
     const renderedBoxes = findElementsByClass(root, "mineru-copy-box");
 
     renderedBoxes[0].dispatch("click", createClickEvent({ ctrlKey: true }));
@@ -4022,6 +4027,11 @@ function createBox(
   };
 }
 
+type IntersectionObserverCallback = (
+  entries: IntersectionObserverEntry[],
+  observer: IntersectionObserver,
+) => void;
+
 function createDocumentStub(): Document & {
   headChildren: FakeElement[];
   bodyChildren: FakeElement[];
@@ -4068,7 +4078,12 @@ function createDocumentStub(): Document & {
         }
         observe(target: Element) {
           this.callback(
-            [{ isIntersecting: true, target } as IntersectionObserverEntry],
+            [
+              {
+                isIntersecting: true,
+                target,
+              } as unknown as IntersectionObserverEntry,
+            ],
             this as any,
           );
         }
@@ -4115,7 +4130,8 @@ function createDocumentStub(): Document & {
     },
     dispatch(type: string, event: Event) {
       for (const listener of listeners.get(type) ?? []) {
-        listener.call(this, event);
+        if (typeof listener === "function") listener.call(this, event);
+        else listener.handleEvent(event);
       }
     },
   };
@@ -4163,7 +4179,7 @@ interface FakeElement {
 
 function createFakeElement(): FakeElement {
   const listeners = new Map<string, EventListener[]>();
-  const element = {
+  const element: FakeElement = {
     id: "",
     className: "",
     classList: {
@@ -4227,7 +4243,8 @@ function createFakeElement(): FakeElement {
     },
     dispatch(type: string, event: Event) {
       for (const listener of listeners.get(type) ?? []) {
-        listener.call(this, event);
+        if (typeof listener === "function") listener.call(this, event);
+        else listener.handleEvent(event);
       }
     },
     querySelectorAll(selector: string) {
@@ -4265,7 +4282,7 @@ function toDatasetKey(name: string): string {
 }
 
 function findElementsByClass(
-  root: FakeElement,
+  root: FakeElement | HTMLElement,
   className: string,
 ): FakeElement[] {
   const matches: FakeElement[] = [];
@@ -4277,12 +4294,12 @@ function findElementsByClass(
       visit(child);
     }
   };
-  visit(root);
+  visit(root as FakeElement);
   return matches;
 }
 
 function findElementsByDataAction(
-  root: FakeElement,
+  root: FakeElement | HTMLElement,
   action: string,
 ): FakeElement[] {
   const matches: FakeElement[] = [];
@@ -4294,7 +4311,7 @@ function findElementsByDataAction(
       visit(child);
     }
   };
-  visit(root);
+  visit(root as FakeElement);
   return matches;
 }
 
@@ -4393,7 +4410,9 @@ function dispatchWindowEvent(
 ): void {
   for (const listener of listeners.get(type) ?? []) {
     try {
-      listener.call(input.currentTarget ?? null, input as Event);
+      if (typeof listener === "function")
+        listener.call(input.currentTarget ?? null, input as Event);
+      else listener.handleEvent(input as Event);
     } catch (error) {
       throw new Error(
         `dispatch ${type} failed: ${error instanceof Error ? error.message : String(error)}`,

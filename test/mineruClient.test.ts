@@ -36,12 +36,12 @@ interface RecordedCall {
 
 function recordCall(
   calls: RecordedCall[],
-  url: string,
+  url: string | URL | Request,
   init: RequestInit | undefined,
 ): RecordedCall {
   const call: RecordedCall = {
     method: init?.method ?? "GET",
-    url: String(url),
+    url: typeof url === "object" && "url" in url ? url.url : String(url),
     headers: toHeaderRecord(init?.headers),
     body: init?.body,
   };

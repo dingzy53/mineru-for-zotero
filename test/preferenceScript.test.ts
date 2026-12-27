@@ -547,7 +547,8 @@ function fakePreferenceElement(
     },
     emit(type) {
       for (const listener of listeners.get(type) ?? []) {
-        listener({ type } as Event);
+        if (typeof listener === "function") listener({ type } as Event);
+        else listener.handleEvent({ type } as Event);
       }
     },
     getAttribute(name) {

@@ -14,8 +14,23 @@ import {
   type ParseColumnStatus,
 } from "../src/modules/itemTreeColumn";
 import type { StorageAdapter } from "../src/modules/storage";
+import { fakeStorage } from "./fakeStorage";
 
-const originalAddon = globalThis.addon;
+const runtime = globalThis as typeof globalThis & {
+  addon?: {
+    data: {
+      itemTreeColumn?: {
+        registeredDataKey?: string;
+        statuses: Map<string, ParseColumnStatus>;
+      };
+      config: {
+        addonID: string;
+      };
+    };
+  };
+};
+
+const originalAddon = runtime.addon;
 
 describe("itemTreeColumn", function () {
   afterEach(function () {
@@ -23,7 +38,7 @@ describe("itemTreeColumn", function () {
       Reflect.deleteProperty(globalThis, "addon");
       return;
     }
-    globalThis.addon = originalAddon;
+    runtime.addon = originalAddon;
   });
 
   it("uses libraryID and attachment key as the parse column status key", function () {
@@ -104,7 +119,7 @@ describe("itemTreeColumn", function () {
         className: "custom-column",
       } as Parameters<typeof renderMinerUParseCell>[2],
       false,
-      document,
+      Zotero.getMainWindow().document,
       (id) => {
         const values: Record<string, string> = {
           "item-tree-column-mineru-parse-precise": "Precise",
@@ -121,15 +136,15 @@ describe("itemTreeColumn", function () {
       "mineru-parse-column-badges",
     );
     assert.deepEqual(
-      Array.from(cell.querySelectorAll(".mineru-parse-column-badge")).map(
-        (badge) => badge.textContent,
-      ),
+      Array.from<Element>(
+        cell.querySelectorAll(".mineru-parse-column-badge"),
+      ).map((badge) => badge.textContent),
       ["Precise", "Lite(Parsing)"],
     );
     assert.deepEqual(
-      Array.from(cell.querySelectorAll(".mineru-parse-column-badge")).map(
-        (badge) => Array.from(badge.classList),
-      ),
+      Array.from<Element>(
+        cell.querySelectorAll(".mineru-parse-column-badge"),
+      ).map((badge) => Array.from(badge.classList)),
       [
         ["mineru-parse-column-badge", "mineru-parse-column-badge-precise"],
         [
@@ -173,7 +188,7 @@ describe("itemTreeColumn", function () {
         className: "custom-column",
       } as Parameters<typeof renderMinerUParseCell>[2],
       false,
-      document,
+      Zotero.getMainWindow().document,
       () => "",
     );
 
@@ -190,7 +205,7 @@ describe("itemTreeColumn", function () {
         className: "custom-column",
       } as Parameters<typeof renderMinerUParseCell>[2],
       false,
-      document,
+      Zotero.getMainWindow().document,
       () => "",
     );
 
@@ -601,54 +616,19 @@ function fakeItemTreeManager(onRefresh: () => void = () => {}) {
   };
 }
 
-function fakeStorage(): StorageAdapter {
-  return {
-    getAttachmentDir: () => "",
-    hasReadyResult: async () => false,
-    hasLiteResult: async () => false,
-    readParseStatus: async () => ({ preciseReady: false, liteReady: false }),
-    listParseStatuses: async () => new Map(),
-    readManifest: async () => {
-      throw new Error("not needed");
-    },
-    readMarkdown: async () => "",
-    readPreferredMarkdown: async () => "",
-    readBoxes: async () => [],
-    writeResult: async () => {},
-    writeFailedResult: async () => {},
-    writeLiteResult: async () => {},
-    countReadyResults: async () => 0,
-    openDataFolder: async () => {},
-  };
-}
-
-function getAddonData(): typeof globalThis.addon.data {
-  if (typeof globalThis.addon === "undefined") {
+function getAddonData() {
+  if (typeof runtime.addon === "undefined") {
     throw new Error("addon runtime is not initialized");
   }
-  return globalThis.addon.data;
+  return runtime.addon.data;
 }
 
 function ensureAddonRuntime(): void {
-  if (typeof globalThis.addon !== "undefined") {
+  if (typeof runtime.addon !== "undefined") {
     return;
   }
 
-  (
-    globalThis as typeof globalThis & {
-      addon: {
-        data: {
-          itemTreeColumn?: {
-            registeredDataKey?: string;
-            statuses: Map<string, ParseColumnStatus>;
-          };
-          config: {
-            addonID: string;
-          };
-        };
-      };
-    }
-  ).addon = {
+  runtime.addon = {
     data: {
       config: {
         addonID: "mineru-for-zotero@dingzy53.github.io",

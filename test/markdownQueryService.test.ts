@@ -310,6 +310,9 @@ describe("markdownQueryService", function () {
     const deps = createMarkdownQueryService({
       items: fakeItems([]),
       storage: {
+        async readBoxes() {
+          return [];
+        },
         async readPreferredMarkdown() {
           return "# X";
         },
@@ -343,6 +346,9 @@ describe("markdownQueryService", function () {
     const deps = createMarkdownQueryService({
       items: fakeItems([]),
       storage: {
+        async readBoxes() {
+          return [];
+        },
         async readPreferredMarkdown() {
           return "# X";
         },
@@ -1015,7 +1021,7 @@ function fakeItem(input: {
     },
     getAttachments: () => input.attachments ?? [],
     getBestAttachments: async () => input.bestAttachments ?? [],
-    ...(input.creators ? { getCreators: () => input.creators } : {}),
+    ...(input.creators ? { getCreators: () => input.creators ?? [] } : {}),
   };
 }
 

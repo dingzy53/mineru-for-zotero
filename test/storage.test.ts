@@ -1396,9 +1396,9 @@ async function withSecondMoveFailure(
       return originalIOUtilsMove.call(IOUtils, from, to);
     };
   } else if (originalOSFileMove && runtime.OS?.File) {
-    runtime.OS.File.move = async (from, to, options) => {
+    runtime.OS.File.move = async (from, to) => {
       failOnSecondMove();
-      return originalOSFileMove.call(runtime.OS?.File, from, to, options);
+      return originalOSFileMove.call(runtime.OS?.File, from, to);
     };
   }
 
@@ -1534,7 +1534,10 @@ async function removeTestDir(name: string): Promise<void> {
     }
     const runtime = globalThis as typeof globalThis & { OS?: typeof OS };
     if (runtime.OS && (await runtime.OS.File.exists(path))) {
-      await runtime.OS.File.remove(path, { recursive: true });
+      await runtime.OS.File.removeDir(path, {
+        ignoreAbsent: true,
+        ignorePermissions: true,
+      });
     }
   } catch {
     // Cleanup is best effort; a failed removal must not fail the suite.

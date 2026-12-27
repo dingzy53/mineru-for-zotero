@@ -16,7 +16,7 @@ interface MarkdownEndpointRequest {
   method: "GET" | "POST";
   pathname: string;
   searchParams?: URLSearchParams;
-  query: Record<string, string>;
+  query?: Record<string, string>;
   headers: Record<string, string>;
   data: unknown;
 }
@@ -429,7 +429,7 @@ function getQuery(options: MarkdownEndpointRequest): Record<string, string> {
   if (options.searchParams) {
     return Object.fromEntries(options.searchParams.entries());
   }
-  return options.query;
+  return options.query ?? {};
 }
 
 /**

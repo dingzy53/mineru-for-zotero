@@ -119,6 +119,7 @@ describe("markdownApiEndpoint", function () {
   it("surfaces the title-or-creator requirement from the service", async function () {
     setMarkdownApiEnabled(true);
     const endpoint = createMarkdownQueryEndpoint({
+      ...fakeService(),
       async searchByTitle() {
         throw new MarkdownQueryError(
           "invalid-request",
@@ -207,6 +208,7 @@ describe("markdownApiEndpoint", function () {
   it("uses a generic internal-error message for unexpected errors", async function () {
     setMarkdownApiEnabled(true);
     const endpoint = createMarkdownQueryEndpoint({
+      ...fakeService(),
       async searchByTitle() {
         return { candidates: [] };
       },

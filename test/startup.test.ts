@@ -1,9 +1,15 @@
 import { config } from "../package.json";
 import { assert } from "chai";
 
+function getPlugin(): typeof addon {
+  return (Zotero as typeof Zotero & Record<string, typeof addon>)[
+    config.addonInstance
+  ];
+}
+
 describe("startup", function () {
   it("should have plugin instance defined", function () {
-    assert.isNotEmpty(Zotero[config.addonInstance]);
+    assert.isNotEmpty(getPlugin());
   });
 
   // The plugin's code runs in Zotero's plugin sandbox, not in this test
@@ -14,9 +20,7 @@ describe("startup", function () {
       getGlobalForObject(object: object): object;
       evalInSandbox(source: string, sandbox: object): unknown;
     };
-    const sandbox = Cu.getGlobalForObject(
-      Zotero[config.addonInstance].hooks as object,
-    );
+    const sandbox = Cu.getGlobalForObject(getPlugin().hooks as object);
     // Same lookup as src/modules/mineruClient/abort.ts
     const result = await (Cu.evalInSandbox(
       `(async () => {
@@ -58,18 +62,19 @@ describe("startup", function () {
     await waitForPluginInitialization();
     const win = Zotero.getMainWindow();
 
-    await Zotero[config.addonInstance].hooks.onMainWindowLoad(win);
+    await getPlugin().hooks.onMainWindowLoad(win);
     const registeredDataKey =
-      Zotero[config.addonInstance].data.itemTreeColumn?.registeredDataKey;
+      getPlugin().data.itemTreeColumn?.registeredDataKey;
 
     try {
       assert.isString(registeredDataKey);
+      assert.ok(registeredDataKey);
       assert.isTrue(
         Zotero.ItemTreeManager.isCustomColumn(registeredDataKey),
         "stored registered data key should be a custom column",
       );
     } finally {
-      await Zotero[config.addonInstance].hooks.onMainWindowUnload(win);
+      await getPlugin().hooks.onMainWindowUnload(win);
     }
   });
 
@@ -80,7 +85,7 @@ describe("startup", function () {
     win.MozXULElement.insertFTLIfNeeded(href);
     assert.isNotNull(win.document.querySelector(`[href="${href}"]`));
 
-    await Zotero[config.addonInstance].hooks.onMainWindowUnload(win);
+    await getPlugin().hooks.onMainWindowUnload(win);
 
     assert.isNull(win.document.querySelector(`[href="${href}"]`));
   });
@@ -90,14 +95,14 @@ describe("startup", function () {
     const win = Zotero.getMainWindow();
     const href = `chrome://${config.addonRef}/content/zoteroPane.css`;
 
-    await Zotero[config.addonInstance].hooks.onMainWindowLoad(win);
+    await getPlugin().hooks.onMainWindowLoad(win);
 
     try {
       assert.isNotNull(
         win.document.querySelector(`link[rel="stylesheet"][href="${href}"]`),
       );
     } finally {
-      await Zotero[config.addonInstance].hooks.onMainWindowUnload(win);
+      await getPlugin().hooks.onMainWindowUnload(win);
     }
 
     assert.isNull(
@@ -107,7 +112,7 @@ describe("startup", function () {
 });
 
 async function waitForPluginInitialization(): Promise<void> {
-  const addonInstance = Zotero[config.addonInstance] as
+  const addonInstance = getPlugin() as
     { data?: { initialized?: boolean } } | undefined;
 
   for (let attempt = 0; attempt < 50; attempt += 1) {

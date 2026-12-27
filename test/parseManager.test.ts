@@ -1,3 +1,4 @@
+import { fakeStorage } from "./fakeStorage";
 import { assert } from "chai";
 import {
   clearTaskCancelled,
@@ -433,7 +434,7 @@ describe("parseManager", function () {
       ...baseDependencies(messages),
       storage: {
         ...baseStorage(),
-        hasReadyResult: async (attachment) => attachment.id === 1,
+        hasReadyResult: async (attachment) => attachment.key === "ABC1",
       },
       confirmReparse: async () => {
         confirmCount += 1;
@@ -582,7 +583,7 @@ describe("parseManager", function () {
       },
       storage: {
         ...baseStorage(),
-        hasReadyResult: async (attachment) => attachment.id === 1,
+        hasReadyResult: async (attachment) => attachment.key === "ABC1",
       },
       confirmReparse: async () => "use-existing",
       client: successfulPreciseClient(),
@@ -670,7 +671,7 @@ describe("parseManager", function () {
       ...baseDependencies(messages),
       storage: {
         ...baseStorage(),
-        hasReadyResult: async (attachment) => attachment.id === 1,
+        hasReadyResult: async (attachment) => attachment.key === "ABC1",
       },
       confirmReparse: async () => {
         confirmCount += 1;
@@ -2555,27 +2556,11 @@ function baseDependencies(messages: string[]): ParseManagerDependencies {
   };
 }
 
-function baseStorage(): ParseManagerDependencies["storage"] {
+function baseStorage(): NonNullable<ParseManagerDependencies["storage"]> {
   return {
+    ...fakeStorage(),
     getAttachmentDir: () => "TmpD/mineru-copy/attachments/12-ABC123",
-    hasReadyResult: async () => false,
-    hasLiteResult: async () => false,
-    readParseStatus: async () => ({
-      preciseReady: false,
-      liteReady: false,
-    }),
-    listParseStatuses: async () => new Map(),
-    readManifest: async () => {
-      throw new Error("not needed");
-    },
-    readMarkdown: async () => "",
-    readPreferredMarkdown: async () => "",
     readBoxes: async () => normalizedBoxes,
-    writeResult: async () => {},
-    writeFailedResult: async () => {},
-    writeLiteResult: async () => {},
-    countReadyResults: async () => 0,
-    openDataFolder: async () => {},
   };
 }
 
