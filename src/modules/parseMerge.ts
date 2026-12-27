@@ -113,6 +113,7 @@ export function normalizeStoredBoxes(
       for (const box of normalizeMinerUBoxes(chunk)) {
         box.page += pageOffset;
         box.rawIndex = merged.length;
+        if (box.cropStem) box.cropStem = partPath(box.cropStem, index);
         if (box.imagePath) box.imagePath = partPath(box.imagePath, index);
         box.markdown = rewriteImageLinks(box.markdown, index);
         if (box.tableFormats) {

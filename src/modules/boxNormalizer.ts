@@ -1,3 +1,9 @@
+/*
+ * Includes changes from obsidian-mineru-view (src/mineru/boxNormalizer.ts), AGPL-3.0-or-later.
+ * Copyright (C) Asianfleet; Copyright (C) 2026 Ding Zheng Yuan.
+ * Modified by Ding Zheng Yuan, 2026.
+ * https://github.com/dingzy53/obsidian-mineru-view
+ */
 import type { MinerUBoxType, NormalizedBox } from "./domain";
 
 interface RawPage {
@@ -79,7 +85,7 @@ const V2_ANNOTATION_TYPES = new Set([
  * result: stored results with an older stamp are re-normalized from their raw
  * result once, the next time they are read.
  */
-export const BOX_NORMALIZER_VERSION = 3;
+export const BOX_NORMALIZER_VERSION = 4;
 
 export function normalizeMinerUBoxes(result: unknown): NormalizedBox[] {
   return isDocumentV2(result)
@@ -108,11 +114,24 @@ function isDocumentV2(result: unknown): boolean {
 function normalizeDocumentV2(result: { pages?: V2Page[] }): NormalizedBox[] {
   const boxes: NormalizedBox[] = [];
   const pages = Array.isArray(result?.pages) ? result.pages : [];
-  for (const page of pages) {
-    const pageNumber = getPageNumber(page as RawPage);
-    const blocks = Array.isArray(page?.blocks) ? page.blocks : [];
-    for (const block of blocks) {
+  for (const [position, page] of pages.entries()) {
+    if (!page || typeof page !== "object") continue;
+    const pageNumber = getPageNumber(page, position);
+    const blocks = Array.isArray(page.blocks) ? page.blocks : [];
+    for (const [ordinal, block] of blocks.entries()) {
+      if (!block || typeof block !== "object") continue;
+      const before = boxes.length;
       walkV2Block(block, pageNumber, boxes);
+      const box = boxes[before];
+      if (
+        box &&
+        ["image", "table", "chart", "figure"].includes(rawType(block))
+      ) {
+        // Crops are named with the original page and block index, before
+        // adding page offsets for a split PDF. A body's index can be local.
+        const type = box.type === "figure" ? "image" : box.type;
+        box.cropStem = `page_${pageNumber - 1}_${type}_${box.sourceIndex ?? ordinal}`;
+      }
     }
   }
   return boxes;
@@ -168,9 +187,14 @@ function emitV2VisualContainer(
     .map((text) => text.trim())
     .filter(Boolean)
     .join("\n");
-  const bodyText = body ? getV2BlockText(body).trim() : "";
+  const bodyText = body
+    ? getV2BlockText(body).trim()
+    : children.length
+      ? ""
+      : getV2BlockText(block).trim();
   const markdown = [bodyText, annotationText].filter(Boolean).join("\n");
-  const imagePath = body ? getBlockImagePath(body) : getBlockImagePath(block);
+  const imagePath =
+    (body ? getBlockImagePath(body) : null) ?? getBlockImagePath(block);
   const box: NormalizedBox = {
     rawIndex: boxes.length,
     sourceIndex: getSourceIndex(block),
@@ -266,7 +290,13 @@ function isBlockElement(value: unknown): boolean {
     return false;
   }
   const record = value as Record<string, unknown>;
-  return "index" in record || "bbox" in record || "blocks" in record;
+  return (
+    "index" in record ||
+    "bbox" in record ||
+    "blocks" in record ||
+    V2_BODY_TYPES.has(String(record.type)) ||
+    V2_ANNOTATION_TYPES.has(String(record.type))
+  );
 }
 
 function getV2BlockText(block: V2Block): string {
@@ -287,24 +317,30 @@ function getV2BlockText(block: V2Block): string {
 }
 
 function joinInlineSpans(spans: RawSpan[]): string {
-  return spans
-    .map((span) => {
-      const type = String(span.type ?? "").toLowerCase();
-      const content = span.content ?? span.text ?? "";
-      if (type === "hyperlink" || Array.isArray(content)) {
-        return Array.isArray(content)
-          ? joinInlineSpans(content as RawSpan[])
-          : "";
-      }
-      if (type === "equation_inline") {
-        return `$${String(content)}$`;
-      }
-      if (type === "code_inline") {
-        return `\`${String(content)}\``;
-      }
-      return String(content);
-    })
-    .join("");
+  let text = "";
+  let afterMath = false;
+  for (const span of spans) {
+    if (!span || typeof span !== "object") continue;
+    const type = String(span.type ?? "").toLowerCase();
+    const content = span.content ?? span.text ?? "";
+    const value = Array.isArray(content)
+      ? joinInlineSpans(content as RawSpan[])
+      : typeof content === "string"
+        ? content
+        : "";
+    if (!value) continue;
+    const math = isInlineEquationType(type);
+    if (
+      (math && /[\p{L}\p{N}$]$/u.test(text)) ||
+      (afterMath && /^[\p{L}\p{N}]/u.test(value))
+    )
+      text += " ";
+    if (math) text += `$${value.trim()}$`;
+    else if (type === "code_inline") text += `\`${value}\``;
+    else text += value;
+    afterMath = math;
+  }
+  return text;
 }
 
 // ── Legacy (pdf_info / para_blocks / layout_dets) ───────────────────
@@ -313,9 +349,10 @@ function normalizeLegacy(result: unknown): NormalizedBox[] {
   const pages = extractPages(result);
   const boxes: NormalizedBox[] = [];
 
-  for (const page of pages) {
+  for (const [position, page] of pages.entries()) {
+    if (!page || typeof page !== "object") continue;
     const [width, height] = getPageSize(page);
-    const pageNumber = getPageNumber(page);
+    const pageNumber = getPageNumber(page, position);
 
     for (const block of getPageBlocks(page)) {
       const bbox = getBlockBbox(block);
@@ -360,8 +397,9 @@ function normalizeLegacy(result: unknown): NormalizedBox[] {
 }
 
 function extractPages(result: unknown): RawPage[] {
-  const value = result as { pages?: RawPage[]; pdf_info?: RawPage[] };
-  return value.pages ?? value.pdf_info ?? [];
+  const value = result as { pages?: RawPage[]; pdf_info?: RawPage[] } | null;
+  if (Array.isArray(value?.pdf_info)) return value.pdf_info;
+  return Array.isArray(value?.pages) ? value.pages : [];
 }
 
 function getPageSize(page: RawPage): [number, number] {
@@ -374,14 +412,19 @@ function getPageSize(page: RawPage): [number, number] {
   return [positiveOrOne(width), positiveOrOne(height)];
 }
 
-function getPageNumber(page: RawPage): number {
-  if (Number.isFinite(Number(page.pageNo))) {
-    return Number(page.pageNo);
-  }
-  if (Number.isFinite(Number(page.page_idx))) {
-    return Number(page.page_idx) + 1;
-  }
-  return 1;
+function getPageNumber(page: RawPage, position: number): number {
+  // Some exporters include pageNo even when unset. Only use a valid
+  // one-based page number before falling back to the zero-based index.
+  const read = (value: unknown): number => {
+    if (typeof value === "number") return value;
+    return typeof value === "string" && /^\d+$/.test(value.trim())
+      ? Number(value)
+      : NaN;
+  };
+  const pageNo = read(page.pageNo);
+  if (Number.isSafeInteger(pageNo) && pageNo > 0) return pageNo;
+  const index = read(page.page_idx);
+  return Number.isSafeInteger(index) && index >= 0 ? index + 1 : position + 1;
 }
 
 function getPageBlocks(page: RawPage): RawBlock[] {
@@ -395,6 +438,7 @@ function getPageBlocks(page: RawPage): RawBlock[] {
 }
 
 function flattenBlock(block: RawBlock): RawBlock[] {
+  if (!block || typeof block !== "object") return [];
   if (!Array.isArray(block.blocks) || block.blocks.length === 0) {
     return [block];
   }
@@ -466,7 +510,7 @@ function getBlockMarkdown(block: RawBlock): string {
   return String(
     block.markdown ??
       block.text ??
-      block.content ??
+      (typeof block.content === "string" ? block.content : undefined) ??
       block.html ??
       block.latex ??
       getLinesText(block) ??
@@ -696,7 +740,9 @@ function isSoftHyphenBreak(text: string, nextLine: string): boolean {
 }
 
 function getSourceIndex(block: RawBlock): number | undefined {
-  return typeof block.index === "number" && Number.isFinite(block.index)
+  return typeof block.index === "number" &&
+    Number.isSafeInteger(block.index) &&
+    block.index >= 0
     ? block.index
     : undefined;
 }

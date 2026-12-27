@@ -101,6 +101,26 @@ describe("parseMerge", function () {
     assert.notInclude(merged.markdown, "images/images/");
   });
 
+  it("preserves chunk-local crop stems when offsetting box pages", function () {
+    const chunk = {
+      markdown: "",
+      rawResult: {
+        schema: "docvortex.middle",
+        pages: [
+          {
+            page_idx: 1,
+            blocks: [{ type: "image", index: 3, bbox: [0, 0, 1, 1] }],
+          },
+        ],
+      },
+    };
+    const merged = mergeChunkResults([chunk, chunk], "precise");
+    if (merged.kind !== "precise")
+      return assert.fail("Expected precise result");
+    assert.equal(merged._mergedBoxes[1].cropStem, "part1_page_1_image_3");
+    assert.equal(merged._mergedBoxes[1].page, 202);
+  });
+
   it("offsets box pages of later chunks by preceding page counts", function () {
     const merged = mergeChunkResults(
       [

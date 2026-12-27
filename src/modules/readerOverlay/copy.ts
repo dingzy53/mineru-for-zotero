@@ -55,24 +55,18 @@ export async function copyBoxImageFromStorage(
     return false;
   }
 
-  const imagePath = getBoxImagePath(box);
-  if (!imagePath) {
-    return false;
-  }
-
-  try {
-    const dataURL = await createStorage(
-      getMinerUStorageRoot(),
-    ).readImageDataURL(attachment, imagePath);
-    if (!dataURL) {
-      return false;
+  const storage = createStorage(getMinerUStorageRoot());
+  for (const imagePath of getBoxImagePaths(box)) {
+    try {
+      const dataURL = await storage.readImageDataURL(attachment, imagePath);
+      if (!dataURL) continue;
+      new ztoolkit.Clipboard().addImage(dataURL).copy();
+      return true;
+    } catch (error) {
+      ztoolkit.log("failed to copy MinerU box image", error);
     }
-    new ztoolkit.Clipboard().addImage(dataURL).copy();
-    return true;
-  } catch (error) {
-    ztoolkit.log("failed to copy MinerU box image", error);
-    return false;
   }
+  return false;
 }
 
 /** Determines whether the current box should preferentially be copied as an image. */
@@ -91,8 +85,8 @@ export function isImageCopyBox(box: NormalizedBox): boolean {
 /** Extracts the first MinerU image link from box markdown. */
 export function extractFirstMinerUImagePath(markdown: string): string | null {
   for (const pattern of [
-    /!\[[^\]]*]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
-    /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi,
+    /!\[[^\]]*]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g,
+    /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi,
   ]) {
     const match = pattern.exec(markdown);
     if (match?.[1]) {
@@ -102,18 +96,21 @@ export function extractFirstMinerUImagePath(markdown: string): string | null {
   return null;
 }
 
-function getBoxImagePath(box: NormalizedBox): string | null {
-  const normalizedPath = normalizeBoxImagePath(box.imagePath);
-  if (normalizedPath) {
-    return normalizedPath;
+/** Explicit paths win. Fall back to the sidecar name when the body omits it. */
+export function getBoxImagePaths(box: NormalizedBox): string[] {
+  const paths = new Set<string>();
+  for (const path of [
+    box.imagePath,
+    extractFirstMinerUImagePath(box.markdown),
+  ]) {
+    const value = path?.trim().replace(/^\.\//, "");
+    if (!value || /^(?:[a-z][a-z0-9+.-]*:|[/\\])/i.test(value)) continue;
+    paths.add(value.startsWith("images/") ? value : `images/${value}`);
   }
-  return extractFirstMinerUImagePath(box.markdown);
-}
-
-function normalizeBoxImagePath(path: string | null | undefined): string | null {
-  const value = path?.trim();
-  if (!value) {
-    return null;
+  if (box.cropStem) {
+    for (const extension of ["jpg", "png", "jpeg", "webp"]) {
+      paths.add(`images/${box.cropStem}.${extension}`);
+    }
   }
-  return value.startsWith("images/") ? value : `images/${value}`;
+  return [...paths];
 }

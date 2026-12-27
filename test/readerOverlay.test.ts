@@ -803,6 +803,67 @@ describe("readerOverlay", function () {
     }
   });
 
+  it("finds a table sidecar when the JSON omits image_path", async function () {
+    const copiedImages: string[] = [];
+    const globals = globalThis as typeof globalThis & {
+      ztoolkit?: unknown;
+    };
+    const originalZtoolkit = globals.ztoolkit;
+    globals.ztoolkit = {
+      Clipboard: class {
+        addImage(source: string) {
+          copiedImages.push(source);
+          return this;
+        }
+
+        copy() {}
+      },
+    };
+    const attachment = {
+      id: 1,
+      key: "CROPIMG",
+      libraryID: 1,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    await createStorage(getMinerUStorageRoot()).writeResult({
+      attachment,
+      mineruTaskID: "task-table-image",
+      rawResult: { content_list: [] },
+      markdown: "![table](images/page_0_table_4.png)",
+      boxes: [{ ...createBox(0, "table", ""), cropStem: "page_0_table_4" }],
+      images: [
+        {
+          path: "page_0_table_4.png",
+          bytes: new Uint8Array([137, 80, 78, 71]),
+        },
+      ],
+    });
+
+    try {
+      const doc = createDocumentStub();
+      const { root } = buildReaderOverlayRoot(
+        doc as unknown as Document,
+        [{ ...createBox(0, "table", ""), cropStem: "page_0_table_4" }],
+        "hover",
+        { attachment },
+      );
+      const tableItems = findElementsByClass(
+        root,
+        "mineru-copy-table-menu-item",
+      );
+
+      tableItems[4].dispatch("click", createClickEvent());
+
+      await waitForAsync(() => {
+        assert.deepEqual(copiedImages, ["data:image/png;base64,iVBORw=="]);
+      });
+    } finally {
+      globals.ztoolkit = originalZtoolkit;
+    }
+  });
+
   it("shows a notice when a visual box has no copied image", async function () {
     const notices: string[] = [];
     const globals = globalThis as typeof globalThis & {

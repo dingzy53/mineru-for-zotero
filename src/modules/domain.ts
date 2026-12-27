@@ -27,6 +27,8 @@ export interface NormalizedBox {
   markdown: string;
   formula: string | null;
   imagePath?: string | null;
+  /** Relative filename without extension for a Middle JSON crop. */
+  cropStem?: string;
   tableFormats?: Partial<Record<TableCopyTextFormat, string>>;
 }
 
