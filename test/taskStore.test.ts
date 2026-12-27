@@ -1,6 +1,7 @@
 import { assert } from "chai";
 import {
   getTaskStoreFilePath,
+  TaskManagerStore,
   taskStore,
   type TaskRecord,
 } from "../src/modules/taskStore";
@@ -8,6 +9,59 @@ import {
 describe("taskStore", function () {
   afterEach(async function () {
     await taskStore.clearHistory();
+  });
+
+  it("recovers pending and running tasks before applying early mutations", async function () {
+    const file = getTaskStoreFilePath() + ".startup-test";
+    const pending = {
+      ...taskRecord("8101"),
+      status: "pending",
+      resume: { chunks: [{ taskID: "saved" }] },
+    };
+    await IOUtils.writeUTF8(
+      file,
+      JSON.stringify([pending, taskRecord("8102"), taskRecord("8103")]),
+    );
+    let paths = 0;
+    const store = new TaskManagerStore(async () => {
+      paths++;
+      return file;
+    });
+    assert.equal(paths, 0);
+    try {
+      const write = store.upsertTask({
+        ...taskRecord("8103"),
+        title: "New session",
+      });
+      const flush = store.waitForPersistence();
+      await flush;
+      const stored = JSON.parse(await IOUtils.readUTF8(file)) as TaskRecord[];
+      assert.equal(paths, 1);
+      assert.deepEqual(
+        stored.map((task) => task.status),
+        ["failed", "failed", "running"],
+      );
+      assert.include(stored[0].detail, "Resume");
+      assert.equal(stored[0].resume?.chunks[0].taskID, "saved");
+      assert.include(stored[1].detail, "Retry");
+      assert.equal(stored[2].title, "New session");
+      await write;
+    } finally {
+      await IOUtils.remove(file, { ignoreAbsent: true });
+    }
+  });
+
+  it("applies early history cleanup after reading saved records", async function () {
+    const file = getTaskStoreFilePath() + ".clear-test";
+    await IOUtils.writeUTF8(file, JSON.stringify([taskRecord("8201")]));
+    const store = new TaskManagerStore(async () => file);
+    try {
+      await store.clearHistory();
+      assert.deepEqual(store.getTasks(), []);
+      assert.deepEqual(JSON.parse(await IOUtils.readUTF8(file)), []);
+    } finally {
+      await IOUtils.remove(file, { ignoreAbsent: true });
+    }
   });
 
   it("keeps notifying and saving when a listener throws", async function () {
