@@ -14,7 +14,7 @@ import {
   registerReaderToolbar,
   unregisterReaderToolbar,
 } from "./modules/readerToolbar";
-import { createZToolkit } from "./utils/ztoolkit";
+import { createMainWindows } from "./modules/mainWindows";
 import { getAutoParsePageLimit } from "./utils/prefs";
 import {
   isMinerUGeneratedAttachment,
@@ -40,6 +40,7 @@ async function onStartup() {
     Zotero.uiReadyPromise,
   ]);
 
+  if (!addon.data.alive) return;
   initLocale();
 
   // Before anything reads parse results (item column, query API, reader).
@@ -68,6 +69,12 @@ async function onStartup() {
     ztoolkit.log("MinerU resume cleanup failed", error);
   }
 
+  if (!addon.data.alive) return;
+  // Menus and the item tree column belong to Zotero, not a particular window.
+  registerItemMenu();
+  registerToolsMenu();
+  await registerItemTreeColumn();
+  if (!addon.data.alive) return;
   registerPreferencePane();
   registerMarkdownQueryApiEndpoint();
   ensureMcpToken();
@@ -87,6 +94,7 @@ async function onStartup() {
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
   );
 
+  if (!addon.data.alive) return;
   // Mark initialized as true to confirm plugin loading status
   // outside of the plugin (e.g. scaffold testing process)
   addon.data.initialized = true;
@@ -120,6 +128,7 @@ async function onStartup() {
                     continue;
                   }
                   const pageCount = await getPdfPageCount(filePath);
+                  if (!addon.data.alive) return;
                   if (pageCount > 0 && pageCount <= limit) {
                     parseAttachment(item).catch((e) =>
                       ztoolkit.log("Auto-parse failed", e),
@@ -139,52 +148,29 @@ async function onStartup() {
   );
 }
 
+const mainWindows = createMainWindows(
+  async (win, isCurrent) => {
+    await Promise.all([
+      Zotero.initializationPromise,
+      Zotero.unlockPromise,
+      Zotero.uiReadyPromise,
+    ]);
+    if (!isCurrent() || !addon.data.alive) return;
+    win.MozXULElement.insertFTLIfNeeded(
+      `${addon.data.config.addonRef}-mainWindow.ftl`,
+    );
+    insertMainWindowStylesheet(win);
+    await registerReaderToolbar(win, isCurrent);
+  },
+  (win) => {
+    unregisterReaderToolbar(win);
+    removeMainWindowFTL(win);
+    removeMainWindowStylesheet(win);
+  },
+);
+
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
-  await waitForWindowReady(win);
-
-  await Promise.all([
-    Zotero.initializationPromise,
-    Zotero.unlockPromise,
-    Zotero.uiReadyPromise,
-  ]);
-
-  // Create ztoolkit for every window
-  addon.data.ztoolkit = createZToolkit();
-
-  win.MozXULElement.insertFTLIfNeeded(
-    `${addon.data.config.addonRef}-mainWindow.ftl`,
-  );
-  insertMainWindowStylesheet(win);
-
-  registerItemMenu();
-  registerToolsMenu();
-  await registerItemTreeColumn();
-  await registerReaderToolbar(win);
-}
-
-/**
- * Resolve once the main window document finished loading.
- *
- * The listener removes itself on completion, so a window that is still loading
- * does not leak a `readystatechange` handler.
- */
-async function waitForWindowReady(win: _ZoteroTypes.MainWindow): Promise<void> {
-  if (win.document.readyState === "complete") {
-    return;
-  }
-
-  await new Promise<void>((resolve) => {
-    const onReadyStateChange = () => {
-      if (win.document.readyState === "complete") {
-        win.document.removeEventListener(
-          "readystatechange",
-          onReadyStateChange,
-        );
-        resolve();
-      }
-    };
-    win.document.addEventListener("readystatechange", onReadyStateChange);
-  });
+  if (addon.data.alive) await mainWindows.load(win);
 }
 
 function registerPreferencePane(): void {
@@ -197,10 +183,7 @@ function registerPreferencePane(): void {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
-  removeMainWindowFTL(win);
-  removeMainWindowStylesheet(win);
-  unregisterReaderToolbar(win);
-  ztoolkit.unregisterAll();
+  mainWindows.unload(win);
 }
 
 async function onAppShutdown(): Promise<void> {
@@ -208,11 +191,8 @@ async function onAppShutdown(): Promise<void> {
 }
 
 async function onShutdown(): Promise<void> {
-  await onAppShutdown();
-  Zotero.getMainWindows().forEach((win) => {
-    removeMainWindowFTL(win);
-    removeMainWindowStylesheet(win);
-  });
+  addon.data.alive = false;
+  mainWindows.closeAll();
   if (notifierID) {
     Zotero.Notifier.unregisterObserver(notifierID);
     notifierID = null;
@@ -223,8 +203,8 @@ async function onShutdown(): Promise<void> {
   destroyAllReaderOverlays();
   unregisterItemTreeColumn();
   ztoolkit.unregisterAll();
+  await onAppShutdown();
   // Remove addon object
-  addon.data.alive = false;
   // @ts-expect-error - Plugin instance is not typed
   delete Zotero[addon.data.config.addonInstance];
 }

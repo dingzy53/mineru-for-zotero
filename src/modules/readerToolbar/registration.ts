@@ -23,12 +23,10 @@ const panelStore = createReaderToolbarPanelStore();
 /** Registers MinerU toolbar button integration for a Zotero main window. */
 export async function registerReaderToolbar(
   win: _ZoteroTypes.MainWindow,
+  isCurrent: () => boolean = () => !win.closed,
 ): Promise<void> {
   await ensureReaderToolbarAssetsLoaded();
-
-  win.MozXULElement.insertFTLIfNeeded(
-    `${addon.data.config.addonRef}-mainWindow.ftl`,
-  );
+  if (!isCurrent()) return;
 
   addon.data.readerToolbar ??= {
     windows: new WeakMap<Window, WindowToolbarRegistration>(),
@@ -53,6 +51,7 @@ export function unregisterReaderToolbar(win?: Window): void {
 
   if (win && registration.registeredWindows.has(win)) {
     registration.windows.get(win)?.cleanup();
+    registration.windows.delete(win);
     registration.registeredWindows.delete(win);
   }
 
