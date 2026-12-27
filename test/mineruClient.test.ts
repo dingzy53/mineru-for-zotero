@@ -140,6 +140,13 @@ describe("mineruClient (V1)", function () {
     assert.include(String((error as Error).message), "too large");
   });
 
+  it("rejects a stored entry with a different uncompressed size", async function () {
+    const zip = createStoredZipBytes({ "full.md": "# Title" });
+    patchCentralUncompressedSize(zip, "full.md", 1);
+    const error = await readZip(zip.buffer as ArrayBuffer).catch((e) => e);
+    assert.match(error.message, /size mismatch/);
+  });
+
   it("skips a non-result entry before applying the size cap", async function () {
     const zip = createStoredZipBytes({
       "full.md": "# Title",

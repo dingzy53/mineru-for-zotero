@@ -1,5 +1,5 @@
 import { assert } from "chai";
-import { readZipFile } from "../src/modules/mineruClient/zip";
+import { inflateRaw, readZipFile } from "../src/modules/mineruClient/zip";
 
 function fakeZip(
   sizes: Record<string, number>,
@@ -49,7 +49,30 @@ function fakeZip(
   return { read: () => readZipFile("fixture.zip", xpcom), reads, closed };
 }
 
-describe("native ZIP extraction", function () {
+describe("ZIP decompression", function () {
+  // A raw deflate stream containing the UTF-8 string "MinerU data".
+  const compressed = new Uint8Array([
+    243, 205, 204, 75, 45, 10, 85, 72, 73, 44, 73, 4, 0,
+  ]);
+
+  it("uses a working window after a closed or incomplete one", async function () {
+    const result = await inflateRaw(compressed, 11, [
+      () => {
+        throw Error("closed");
+      },
+      () => ({}),
+      () => globalThis,
+    ]);
+    assert.equal(new TextDecoder().decode(result), "MinerU data");
+  });
+
+  it("detects size mismatches before accepting the output", async function () {
+    for (const size of [0, 10, 12]) {
+      const error = await inflateRaw(compressed, size).catch((e) => e);
+      assert.match(error.message, /size mismatch/);
+    }
+  });
+
   it("reads iterable and legacy enumerators in 64 KiB blocks", function () {
     for (const iterable of [true, false]) {
       const z = fakeZip(

@@ -36,7 +36,7 @@ export function createAbortController(
   return undefined;
 }
 
-function defaultWindowSources(): WindowSource[] {
+export function defaultWindowSources(): WindowSource[] {
   const hidden: WindowSource = () => Services.appShell.hiddenDOMWindow;
   const main: WindowSource = () => Zotero.getMainWindow();
   let isMac = false;

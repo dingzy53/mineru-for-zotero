@@ -1,3 +1,4 @@
+import { defaultWindowSources, type WindowSource } from "./abort";
 import { MinerUTaskError } from "./errors";
 import { isSafeRelativePath, summarizeBytes } from "./path";
 import type { ZipEntries } from "./types";
@@ -231,48 +232,74 @@ export async function readZipEntry(
   const nameLength = readUint16(bytes, localOffset + 26);
   const extraLength = readUint16(bytes, localOffset + 28);
   const dataOffset = localOffset + 30 + nameLength + extraLength;
-  const compressed = bytes.slice(dataOffset, dataOffset + compressedSize);
+  assertZipEntryWithinLimits("entry", uncompressedSize, 0);
+  if (dataOffset + compressedSize > bytes.length) throw sizeMismatch();
 
   if (method === 0) {
-    return compressed;
+    if (compressedSize !== uncompressedSize) throw sizeMismatch();
+    return bytes.slice(dataOffset, dataOffset + compressedSize);
   }
   if (method === 8) {
-    return inflateRaw(compressed, uncompressedSize);
+    return inflateRaw(
+      bytes.subarray(dataOffset, dataOffset + compressedSize),
+      uncompressedSize,
+    );
   }
   throw new MinerUTaskError(`Unsupported MinerU result zip method ${method}`);
 }
 
-/**
- * Decompresses deflate-raw data using runtime DecompressionStream.
- */
+/** Use both constructors from one realm. The plugin sandbox may not
+ * supply either, and a window can close during shutdown. */
+function deflateStream(compressed: Uint8Array, sources: WindowSource[]) {
+  for (const source of sources) {
+    try {
+      const realm = source() as typeof globalThis;
+      if (
+        typeof realm?.DecompressionStream !== "function" ||
+        typeof realm.Blob !== "function"
+      )
+        continue;
+      return new realm.Blob([compressed])
+        .stream()
+        .pipeThrough(new realm.DecompressionStream("deflate-raw"));
+    } catch {
+      // Closed window or a runtime supporting only wrapped deflate.
+    }
+  }
+  throw new MinerUTaskError(
+    "Cannot decompress MinerU result zip in this runtime",
+  );
+}
+
 export async function inflateRaw(
   compressed: Uint8Array,
   expectedSize: number,
+  sources: WindowSource[] = [() => globalThis, ...defaultWindowSources()],
 ): Promise<Uint8Array> {
-  const streamCtor = (
-    globalThis as typeof globalThis & {
-      DecompressionStream?: new (format: string) => DecompressionStream;
+  assertZipEntryWithinLimits("deflate", expectedSize, 0);
+  // No BYOB mode was requested. Gecko types return a union of both readers.
+  const reader = deflateStream(
+    compressed,
+    sources,
+  ).getReader() as ReadableStreamDefaultReader;
+  // Avoid buffering an unlimited Response before checking its actual size.
+  const result = new Uint8Array(expectedSize);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > result.length - offset) {
+        await reader.cancel().catch(() => {});
+        throw sizeMismatch();
+      }
+      result.set(value, offset);
+      offset += value.byteLength;
     }
-  ).DecompressionStream;
-  if (!streamCtor) {
-    throw new MinerUTaskError(
-      "Cannot decompress MinerU result zip in this runtime",
-    );
+  } finally {
+    reader.releaseLock();
   }
-
-  const stream = new Blob([compressed])
-    .stream()
-    .pipeThrough(new streamCtor("deflate-raw"));
-  const buffer = await new Response(stream).arrayBuffer();
-  const result = new Uint8Array(buffer);
-  if (expectedSize > 0 && result.length !== expectedSize) {
-    throw new MinerUTaskError("MinerU result zip entry size mismatch");
-  }
-  if (result.length > MAX_ZIP_ENTRY_BYTES) {
-    throw new MinerUTaskError(
-      `MinerU result zip entry is too large (${result.length} bytes)`,
-    );
-  }
+  if (offset !== expectedSize) throw sizeMismatch();
   return result;
 }
 
