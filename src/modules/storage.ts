@@ -5,7 +5,8 @@ import type {
   NormalizedBox,
   ParseManifest,
 } from "./domain";
-import { BOX_NORMALIZER_VERSION, normalizeMinerUBoxes } from "./boxNormalizer";
+import { BOX_NORMALIZER_VERSION } from "./boxNormalizer";
+import { normalizeStoredBoxes } from "./parseMerge";
 import {
   bytesToBase64,
   extractInlineImages,
@@ -66,6 +67,7 @@ export interface StorageAdapter {
     markdown: string;
     boxes: NormalizedBox[];
     images?: MinerUImageFile[];
+    chunkPageCounts?: number[];
   }): Promise<void>;
   writeFailedResult(input: {
     attachment: AttachmentRef;
@@ -202,7 +204,11 @@ export function createStorage(rootDir: string): StorageAdapter {
       // (possibly tens of MB) raw result on every read.
       const refreshed = await repairDuplicateRawIndexes(
         dir,
-        await refreshStaleBoxes(dir, boxes as NormalizedBox[]),
+        await refreshStaleBoxes(
+          dir,
+          boxes as NormalizedBox[],
+          manifest.chunkPageCounts,
+        ),
       );
       try {
         await writeJson(joinPath(dir, MANIFEST_FILE), {
@@ -241,6 +247,7 @@ export function createStorage(rootDir: string): StorageAdapter {
         mineruTaskID: input.mineruTaskID,
         resultVersion: 1,
         status: "ready",
+        chunkPageCounts: input.chunkPageCounts,
         boxesVersion: BOX_NORMALIZER_VERSION,
       };
 
@@ -611,9 +618,12 @@ async function readImageDataURLFromDir(
   if (!relativePath) {
     return null;
   }
-  const imagePath = joinPath(dir, IMAGES_DIR, relativePath);
+  let imagePath = joinPath(dir, IMAGES_DIR, relativePath);
   if (!(await exists(imagePath))) {
-    return null;
+    // Previous merged results wrote the images/ prefix twice.
+    if (!/^part\d+_/.test(relativePath)) return null;
+    imagePath = joinPath(dir, IMAGES_DIR, IMAGES_DIR, relativePath);
+    if (!(await exists(imagePath))) return null;
   }
   const bytes = await readBytes(imagePath);
   return `data:${getImageMimeType(relativePath)};base64,${bytesToBase64(bytes)}`;
@@ -691,6 +701,7 @@ async function validateReadyDir(dir: string): Promise<void> {
 async function refreshStaleBoxes(
   dir: string,
   boxes: NormalizedBox[],
+  chunkPageCounts?: number[],
 ): Promise<NormalizedBox[]> {
   let rawResult: unknown;
   try {
@@ -699,7 +710,7 @@ async function refreshStaleBoxes(
     return boxes;
   }
 
-  const refreshed = normalizeMinerUBoxes(rawResult);
+  const refreshed = normalizeStoredBoxes(rawResult, chunkPageCounts);
   if (refreshed.length === 0) {
     return boxes;
   }

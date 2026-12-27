@@ -914,6 +914,58 @@ describe("storage", function () {
     assert.equal(await storage.countReadyResults(), 1);
   });
 
+  it("replays custom page offsets and image paths when refreshing merged boxes", async function () {
+    const storage = createStorage(rootDir);
+    const attachment = {
+      id: 1,
+      key: "MERGEDIMG",
+      libraryID: 12,
+      fileName: "a.pdf",
+      filePath: "a.pdf",
+      mtime: 1,
+    };
+    const chunk = {
+      pages: [
+        {
+          page_idx: 0,
+          blocks: [
+            {
+              type: "image",
+              image_path: "a.png",
+              bbox: [0, 0, 1, 1],
+              markdown: "![](images/a.png)",
+            },
+          ],
+        },
+      ],
+    };
+    await writeResultOrFail(storage, {
+      attachment,
+      mineruTaskID: "a,b",
+      rawResult: [chunk, chunk],
+      chunkPageCounts: [4, 3],
+      markdown: "![](images/part1_a.png)",
+      boxes: normalizedBoxes,
+      images: [{ path: "part1_a.png", bytes: new Uint8Array([1]) }],
+    });
+    await markWrittenByOlderVersion(storage, attachment);
+    const boxes = await storage.readBoxes(attachment);
+    assert.deepEqual(
+      boxes.map((box) => box.page),
+      [1, 5],
+    );
+    assert.equal(boxes[1].imagePath, "part1_a.png");
+    assert.equal(boxes[1].markdown, "![](images/part1_a.png)");
+    assert.equal(
+      await storage.readImageDataURL(attachment, "images/part1_a.png"),
+      "data:image/png;base64,AQ==",
+    );
+    assert.deepEqual(
+      await storage.readBoxes(attachment),
+      JSON.parse(JSON.stringify(boxes)),
+    );
+  });
+
   it("repairs duplicate rawIndex values left by older chunk merges", async function () {
     const storage = createStorage(rootDir);
     const attachment = {
@@ -933,7 +985,6 @@ describe("storage", function () {
     await writeResultOrFail(storage, {
       attachment,
       mineruTaskID: "task-1,task-2",
-      // A merged raw result is an array, which the stale-box refresh skips.
       rawResult: [mineruResultFixture, mineruResultFixture],
       markdown: "one\n\n---\n\ntwo",
       boxes: legacyBoxes,

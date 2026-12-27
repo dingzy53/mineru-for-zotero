@@ -79,7 +79,7 @@ const V2_ANNOTATION_TYPES = new Set([
  * result: stored results with an older stamp are re-normalized from their raw
  * result once, the next time they are read.
  */
-export const BOX_NORMALIZER_VERSION = 1;
+export const BOX_NORMALIZER_VERSION = 2;
 
 export function normalizeMinerUBoxes(result: unknown): NormalizedBox[] {
   return isDocumentV2(result)

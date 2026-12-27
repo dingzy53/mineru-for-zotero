@@ -1165,6 +1165,7 @@ async function runParseAttachment(
         ? result.markdown
         : stripInlineDataImages(result.markdown),
       boxes,
+      chunkPageCounts: result.chunkPageCounts,
       images: saveImages ? result.images : undefined,
     });
     await cleanupTaskResume(String(attachment.id), resume);

@@ -51,6 +51,8 @@ export interface ParseManifest {
    * results written before the stamp existed.
    */
   boxesVersion?: number;
+  /** Page ranges for replaying a merged raw result after a normalizer change. */
+  chunkPageCounts?: number[];
 }
 
 export interface LiteParseManifest {
