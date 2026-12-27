@@ -3667,7 +3667,7 @@ describe("readerOverlay", function () {
         [normalizedBoxes[2], normalizedBoxes[1], normalizedBoxes[0]],
         new Set([2, 0]),
       ),
-      "First paragraph\n\nFormula: E=mc^2",
+      "First paragraph\n\n$$\nE=mc^2\n$$",
     );
     assert.equal(
       formatter(

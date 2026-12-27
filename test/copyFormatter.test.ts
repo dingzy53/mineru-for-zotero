@@ -8,6 +8,62 @@ import {
 import { normalizedBoxes } from "./domainFixtures";
 
 describe("copyFormatter", function () {
+  it("uses display delimiters for Middle JSON equations without doubling existing math", function () {
+    for (const type of ["equation", "formula"]) {
+      const box = { ...normalizedBoxes[0], type, formula: "$$ a+b $$" };
+      assert.equal(formatBoxesForCopy([box]), "$$\na+b\n$$");
+      assert.equal(
+        formatFormulaBoxForCopy(
+          { ...box, formula: "$a$ + $b$" },
+          "with-dollar",
+        ),
+        "$a$ + $b$",
+      );
+    }
+  });
+
+  it("preserves merged columns and equations in legacy HTML-in-Markdown boxes", function () {
+    const html =
+      '<table><tr><th rowspan="2">A</th><td colspan="2"><eq>x_1 \\cdot 2</eq></td></tr><tr><td>B</td><td>50%</td></tr></table>';
+    const box = {
+      ...normalizedBoxes[0],
+      type: "table",
+      markdown: html + "\nCaption",
+      tableFormats: { html, markdown: html },
+    };
+    const markdown =
+      "| A | $x_1 \\cdot 2$ |  |\n| --- | --- | --- |\n|  | B | 50% |";
+    assert.equal(formatTableBoxForCopy(box, "markdown"), markdown);
+    assert.equal(formatBoxesForCopy([box]), markdown + "\nCaption");
+    assert.equal(
+      formatTableBoxForCopy(box, "tsv"),
+      "A\t$x_1 \\cdot 2$\t\n\tB\t50%",
+    );
+    assert.include(
+      formatTableBoxForCopy(box, "latex"),
+      "\\multicolumn{2}{c}{$x_1 \\cdot 2$}",
+    );
+    assert.include(formatTableBoxForCopy(box, "latex"), " & B & 50\\%");
+    assert.equal(formatTableBoxForCopy(box, "html"), html);
+  });
+
+  it("keeps invalid entities and nested tables in their original cells", function () {
+    const html =
+      "<table><tr><td><table><tr><td>inside</td></tr></table></td><td>&#9999999; &#xd800; &#x41; <eq>a < b</eq></td></tr></table>";
+    assert.equal(
+      formatTableBoxForCopy({ ...normalizedBoxes[0], markdown: html }, "tsv"),
+      "inside\t&#9999999; &#xd800; A $a < b$",
+    );
+  });
+
+  it("preserves escaped pipes in Markdown table cells", function () {
+    const markdown = "| a\\|b | c |\n| --- | --- |\n| x | y |";
+    assert.equal(
+      formatTableBoxForCopy({ ...normalizedBoxes[0], markdown }, "tsv"),
+      "a|b\tc\nx\ty",
+    );
+  });
+
   it("copies one text box as markdown", function () {
     assert.equal(formatBoxesForCopy([normalizedBoxes[1]]), "Second paragraph");
   });
@@ -15,7 +71,7 @@ describe("copyFormatter", function () {
   it("merges selected boxes by rawIndex", function () {
     assert.equal(
       formatBoxesForCopy([normalizedBoxes[2], normalizedBoxes[0]]),
-      "First paragraph\n\nFormula: E=mc^2",
+      "First paragraph\n\n$$\nE=mc^2\n$$",
     );
   });
 

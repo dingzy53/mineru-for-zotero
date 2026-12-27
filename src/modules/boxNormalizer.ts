@@ -79,7 +79,7 @@ const V2_ANNOTATION_TYPES = new Set([
  * result: stored results with an older stamp are re-normalized from their raw
  * result once, the next time they are read.
  */
-export const BOX_NORMALIZER_VERSION = 2;
+export const BOX_NORMALIZER_VERSION = 3;
 
 export function normalizeMinerUBoxes(result: unknown): NormalizedBox[] {
   return isDocumentV2(result)
@@ -184,7 +184,7 @@ function emitV2VisualContainer(
     box.imagePath = imagePath;
   }
   if (type === "table") {
-    const tableFormats = getV2TableFormats(body, markdown);
+    const tableFormats = getV2TableFormats(body ?? block, bodyText || markdown);
     if (tableFormats) {
       box.tableFormats = tableFormats;
     }
@@ -245,7 +245,10 @@ function getV2TableFormats(
   return compactTableFormats({
     latex: normalizeFormatText(body?.latex),
     markdown: normalizeFormatText(body?.markdown ?? markdown),
-    html: normalizeFormatText(body?.html ?? rawContent),
+    html: normalizeFormatText(
+      body?.html ??
+        (rawContent && /<table\b/i.test(rawContent) ? rawContent : undefined),
+    ),
     tsv: normalizeFormatText(readRawField(body, "tsv")),
   });
 }
@@ -518,6 +521,10 @@ function getBlockTableFormats(
 function compactTableFormats(
   formats: NonNullable<NormalizedBox["tableFormats"]>,
 ): NonNullable<NormalizedBox["tableFormats"]> | undefined {
+  if (formats.markdown && /<table\b/i.test(formats.markdown)) {
+    formats.html ??= formats.markdown;
+    delete formats.markdown;
+  }
   const compacted: NonNullable<NormalizedBox["tableFormats"]> = {};
   for (const format of ["latex", "markdown", "html", "tsv"] as const) {
     if (formats[format]) {
