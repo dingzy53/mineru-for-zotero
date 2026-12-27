@@ -42,6 +42,7 @@
     "@zotero-plugin/eslint-config": "^0.6.10",
     "chai": "^6.3.0",
     "eslint": "^9.39.5",
+    "jsdom": "^26.1.0",
     "mocha": "^11.8.0",
     "prettier": "^3.10.1",
     "typescript": "^5.9.3",

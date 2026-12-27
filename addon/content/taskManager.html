@@ -904,7 +904,13 @@
     </div>
 
     <!-- Markdown Preview Modal -->
-    <div class="modal-overlay" id="mdModal">
+    <div
+      class="modal-overlay"
+      id="mdModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mdTitle"
+    >
       <div class="modal">
         <div class="modal-header">
           <h2 id="mdTitle" data-tm-l10n="task-manager-markdown-preview">
@@ -935,7 +941,14 @@
     </div>
 
     <!-- Delete Confirmation Modal -->
-    <div class="modal-overlay" id="delModal">
+    <div
+      class="modal-overlay"
+      id="delModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delTitle"
+      aria-describedby="delMessage delItemTitle"
+    >
       <div class="modal" style="max-width: 420px">
         <div class="modal-header">
           <h2 id="delTitle" data-tm-l10n="task-manager-delete-result">
@@ -1527,6 +1540,13 @@
         var allEntries = [];
         var filteredEntries = [];
         var selectedIds = new Set();
+        function resultId(entry) {
+          return (
+            entry.libraryID +
+            ":" +
+            (entry.attachmentKey || entry.key || entry.attachmentID)
+          );
+        }
 
         async function loadResultsData() {
           if (!resultsService) {
@@ -1610,7 +1630,7 @@
           var newSelected = new Set();
           for (var i = 0; i < filteredEntries.length; i++) {
             var e = filteredEntries[i];
-            var id = String(e.attachmentKey || e.key || e.attachmentID);
+            var id = resultId(e);
             if (selectedIds.has(id)) newSelected.add(id);
           }
           selectedIds = newSelected;
@@ -1651,9 +1671,7 @@
               var cbWrapper = document.createElement("div");
               var cb = document.createElement("input");
               cb.type = "checkbox";
-              var entryId = String(
-                entry.attachmentKey || entry.key || entry.attachmentID,
-              );
+              var entryId = resultId(entry);
               cb.checked = selectedIds.has(entryId);
               cb.dataset.id = entryId;
               cb.addEventListener("change", function (e) {
@@ -1891,6 +1909,12 @@
 
         document.addEventListener("keydown", function (e) {
           if (e.key === "Escape") {
+            if (activeDialog) {
+              e.preventDefault();
+              e.stopPropagation();
+              closeDialog();
+              return;
+            }
             document
               .querySelectorAll(".custom-dropdown.open")
               .forEach(function (d) {
@@ -1911,9 +1935,7 @@
             var checked = e.target.checked;
             if (checked) {
               filteredEntries.forEach(function (ent) {
-                selectedIds.add(
-                  String(ent.attachmentKey || ent.key || ent.attachmentID),
-                );
+                selectedIds.add(resultId(ent));
               });
             } else {
               selectedIds.clear();
@@ -1953,20 +1975,67 @@
             }
           });
 
+        var activeDialog = null;
+        var restoreFocus = null;
+        var previewRevision = 0;
         var currentMarkdown = "";
+        var deleteTargets = [];
+        var background = document.querySelectorAll(".tabs-nav, .tab-pane");
+        function showDialog(id, focusId) {
+          if (activeDialog) closeDialog();
+          restoreFocus = document.activeElement;
+          activeDialog = document.getElementById(id);
+          activeDialog.style.display = "flex";
+          background.forEach(function (element) {
+            element.inert = true;
+          });
+          document.getElementById(focusId).focus();
+        }
+        function closeDialog() {
+          if (!activeDialog) return;
+          previewRevision++;
+          currentMarkdown = "";
+          document.getElementById("mdContent").textContent = "";
+          deleteTargets = [];
+          activeDialog.style.display = "none";
+          activeDialog = null;
+          background.forEach(function (element) {
+            element.inert = false;
+          });
+          if (restoreFocus && restoreFocus.isConnected) restoreFocus.focus();
+          restoreFocus = null;
+        }
+        document.querySelectorAll(".modal-overlay").forEach(function (overlay) {
+          overlay.addEventListener("click", function (event) {
+            if (event.target === overlay && activeDialog === overlay)
+              closeDialog();
+          });
+        });
+        document
+          .getElementById("mdCloseBtn")
+          .setAttribute("aria-label", tmText("task-manager-close", "Close"));
+
         async function openPreview(entry) {
-          document.getElementById("mdModal").style.display = "flex";
+          showDialog("mdModal", "mdCloseBtn");
+          var revision = ++previewRevision;
+          var copy = document.getElementById("mdCopyBtn");
+          copy.disabled = true;
+          copy.textContent = tmText("task-manager-copy", "Copy");
           document.getElementById("mdContent").textContent = tmText(
             "task-manager-loading",
             "Loading...",
           );
           try {
-            currentMarkdown = await resultsService.readMarkdown({
+            var markdown = await resultsService.readMarkdown({
               libraryID: entry.libraryID,
               key: entry.attachmentKey || entry.key,
             });
+            if (revision !== previewRevision) return;
+            currentMarkdown = markdown;
+            copy.disabled = !markdown;
             document.getElementById("mdContent").textContent = currentMarkdown;
           } catch (e) {
+            if (revision !== previewRevision) return;
             document.getElementById("mdContent").textContent = tmText(
               "task-manager-markdown-error",
               "Error loading markdown: { $message }",
@@ -1977,24 +2046,24 @@
 
         document.getElementById("mdCloseBtn").onclick = document.getElementById(
           "mdCloseFootBtn",
-        ).onclick = function () {
-          document.getElementById("mdModal").style.display = "none";
-        };
+        ).onclick = closeDialog;
 
         document.getElementById("mdCopyBtn").onclick = function () {
+          var revision = previewRevision;
           copyToClipboard(currentMarkdown).then(function () {
+            if (revision !== previewRevision) return;
             var btn = document.getElementById("mdCopyBtn");
-            var oldText = btn.textContent;
+            var oldText = tmText("task-manager-copy", "Copy");
             btn.textContent = tmText("task-manager-copied", "Copied!");
             setTimeout(function () {
-              btn.textContent = oldText;
+              if (revision === previewRevision) btn.textContent = oldText;
             }, 2000);
           });
         };
 
-        var deleteTargets = [];
         function confirmDelete(entries) {
-          deleteTargets = entries;
+          showDialog("delModal", "delCancelBtn");
+          deleteTargets = entries.slice();
           var titleText =
             entries.length === 1
               ? entries[0].parentTitle ||
@@ -2008,26 +2077,27 @@
           var hasTagsOrLayout = entries.some(function (e) {
             return !e.isOrphan;
           });
-          document.getElementById("delOptions").style.display =
-            entries.length === 1 && entries[0].isOrphan ? "none" : "block";
-
-          document.getElementById("delModal").style.display = "flex";
+          document.getElementById("delOptions").style.display = hasTagsOrLayout
+            ? "block"
+            : "none";
+          document.getElementById("cbDelTags").checked = hasTagsOrLayout;
+          document.getElementById("cbDelLayout").checked = false;
         }
 
-        document.getElementById("delCancelBtn").onclick = function () {
-          document.getElementById("delModal").style.display = "none";
-        };
+        document.getElementById("delCancelBtn").onclick = closeDialog;
 
         document.getElementById("delConfirmBtn").onclick = async function () {
-          document.getElementById("delModal").style.display = "none";
+          if (!deleteTargets.length) return;
+          var targets = deleteTargets;
+          closeDialog();
           var opts = {
             removeTags: document.getElementById("cbDelTags").checked,
             removeLayoutAttachment:
               document.getElementById("cbDelLayout").checked,
           };
           try {
-            for (var i = 0; i < deleteTargets.length; i++) {
-              await resultsService.deleteResult(deleteTargets[i], opts);
+            for (var i = 0; i < targets.length; i++) {
+              await resultsService.deleteResult(targets[i], opts);
             }
             loadResultsData();
           } catch (e) {
@@ -2043,18 +2113,14 @@
 
         document.getElementById("btnBatchDelete").onclick = function () {
           var targets = allEntries.filter(function (e) {
-            return selectedIds.has(
-              String(e.attachmentKey || e.key || e.attachmentID),
-            );
+            return selectedIds.has(resultId(e));
           });
           if (targets.length > 0) confirmDelete(targets);
         };
 
         document.getElementById("btnBatchSync").onclick = async function () {
           var targets = allEntries.filter(function (e) {
-            return selectedIds.has(
-              String(e.attachmentKey || e.key || e.attachmentID),
-            );
+            return selectedIds.has(resultId(e));
           });
           if (targets.length === 0) return;
           var btn = document.getElementById("btnBatchSync");
