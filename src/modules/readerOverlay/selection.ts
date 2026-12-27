@@ -128,8 +128,14 @@ export function findBoxAtPoint(
     return actionHoveredBox;
   }
 
-  const visibleActionsBox = findBoxInVisibleActionsHoverArea(
+  const normalHitTestBoxes = getNormalHitTestBoxes(
+    root,
     boxes,
+    clientX,
+    clientY,
+  );
+  const visibleActionsBox = findBoxInVisibleActionsHoverArea(
+    normalHitTestBoxes,
     clientX,
     clientY,
   );
@@ -137,12 +143,6 @@ export function findBoxAtPoint(
     return visibleActionsBox;
   }
 
-  const normalHitTestBoxes = getNormalHitTestBoxes(
-    root,
-    boxes,
-    clientX,
-    clientY,
-  );
   for (let index = normalHitTestBoxes.length - 1; index >= 0; index -= 1) {
     const box = normalHitTestBoxes[index];
     const rect = box.getBoundingClientRect?.();
@@ -198,7 +198,7 @@ function getNormalHitTestBoxes(
 
   for (let index = layers.length - 1; index >= 0; index -= 1) {
     const layer = layers[index];
-    if (layer.hidden) {
+    if (layer.hidden || layer.childElementCount === 0) {
       continue;
     }
     const rect = layer.getBoundingClientRect?.();

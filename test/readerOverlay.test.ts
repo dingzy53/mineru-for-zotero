@@ -2658,6 +2658,57 @@ describe("readerOverlay", function () {
     );
   });
 
+  it("rebuilds distant pages with the same selection and ignores late visibility events", function () {
+    const doc = createDocumentStub();
+    let change!: (visible: boolean) => void;
+    let disconnected = false;
+    const selectedRawIndexes = new Set<number>();
+    Object.assign(doc.defaultView!, {
+      IntersectionObserver: class {
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe(target: HTMLElement) {
+          Object.assign(target, {
+            contains: () => false,
+            querySelector: () => null,
+            replaceChildren() {
+              (target as unknown as FakeElement).children.length = 0;
+            },
+          });
+          change = (isIntersecting) =>
+            this.callback(
+              [{ target, isIntersecting } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            );
+        }
+        disconnect() {
+          disconnected = true;
+        }
+      },
+    });
+    const { root, cleanup } = buildReaderOverlayRoot(
+      doc,
+      [createBox(3, "text", "content")],
+      "all",
+      { selectedRawIndexes },
+    );
+    const boxes = () =>
+      findElementsByClass(root as unknown as FakeElement, "mineru-copy-box");
+    assert.isEmpty(boxes());
+    change(true);
+    boxes()[0].dispatch("click", createClickEvent({ metaKey: true }));
+    change(false);
+    assert.isEmpty(boxes());
+    assert.isTrue(selectedRawIndexes.has(3));
+    change(true);
+    assert.lengthOf(boxes(), 1);
+    assert.include(boxes()[0].className, "mineru-copy-box-selected");
+    change(false);
+    cleanup();
+    assert.isTrue(disconnected);
+    change(true);
+    assert.isEmpty(boxes());
+  });
+
   it("limits normal hover hit testing to the page layer under the pointer", function () {
     const root = createFakeElement();
     const firstLayer = createFakeElement();

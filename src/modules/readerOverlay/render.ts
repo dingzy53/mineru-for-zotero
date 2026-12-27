@@ -49,12 +49,8 @@ export function buildReaderOverlayRoot(
 ): { root: HTMLDivElement; cleanup: () => void } {
   const root = doc.createElement("div");
   root.className = `mineru-copy-overlay-root mineru-copy-mode-${mode}`;
-  const selectableRawIndexes = [
-    ...(selectionOptions.selectableRawIndexes ?? []),
-  ];
-  const rangeSelectableRawIndexes = [
-    ...(selectionOptions.rangeSelectableRawIndexes ?? []),
-  ];
+  const selectable = new Set(selectionOptions.selectableRawIndexes);
+  const rangeSelectable = new Set(selectionOptions.rangeSelectableRawIndexes);
 
   const IntersectionObserverClass =
     doc.defaultView?.IntersectionObserver ?? IntersectionObserver;
@@ -64,8 +60,8 @@ export function buildReaderOverlayRoot(
     (entries: IntersectionObserverEntry[]) => {
       if (disposed) return;
       for (const entry of entries) {
+        const layer = entry.target as HTMLDivElement;
         if (entry.isIntersecting) {
-          const layer = entry.target as HTMLDivElement;
           if (!layer.dataset.rendered) {
             layer.dataset.rendered = "true";
             const pageBoxes = boxesByLayer.get(layer) || [];
@@ -75,6 +71,17 @@ export function buildReaderOverlayRoot(
             }
             layer.append(fragment);
           }
+        } else if (
+          layer.dataset.rendered &&
+          !layer.contains(doc.activeElement) &&
+          !layer.querySelector(
+            ".mineru-copy-select-panel-open, .mineru-copy-formula-menu-open",
+          )
+        ) {
+          // The margin keeps adjacent pages warm. Selection lives in the
+          // shared index set and is restored when the page comes back.
+          layer.replaceChildren();
+          delete layer.dataset.rendered;
         }
       }
     },
@@ -88,20 +95,15 @@ export function buildReaderOverlayRoot(
 
     const renderableBoxes = getRenderablePageBoxes(page.boxes);
     for (const box of renderableBoxes) {
-      if (!selectableRawIndexes.includes(box.rawIndex)) {
-        selectableRawIndexes.push(box.rawIndex);
-      }
-      if (
-        isRangeSelectableBox(box) &&
-        !rangeSelectableRawIndexes.includes(box.rawIndex)
-      ) {
-        rangeSelectableRawIndexes.push(box.rawIndex);
-      }
+      selectable.add(box.rawIndex);
+      if (isRangeSelectableBox(box)) rangeSelectable.add(box.rawIndex);
     }
     boxesByLayer.set(layer, renderableBoxes);
     observer.observe(layer);
     root.append(layer);
   }
+  const selectableRawIndexes = [...selectable];
+  const rangeSelectableRawIndexes = [...rangeSelectable];
   selectionOptions.selectableRawIndexes = selectableRawIndexes;
   selectionOptions.rangeSelectableRawIndexes = rangeSelectableRawIndexes;
   root.dataset.selectableRawIndexes = selectableRawIndexes.join(",");
