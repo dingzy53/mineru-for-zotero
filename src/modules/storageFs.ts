@@ -145,13 +145,19 @@ export async function readDir(path: string): Promise<string[]> {
     return children.map((child) => basename(child));
   }
 
+  return readDirectoryEntries(
+    new OS.File.DirectoryIterator(toNativePath(path)),
+  );
+}
+
+/** Match IOUtils.getChildren: include regular files and subdirectories. */
+export async function readDirectoryEntries(
+  iterator: Pick<DirectoryIterator, "forEach" | "close">,
+): Promise<string[]> {
   const names: string[] = [];
-  const iterator = new OS.File.DirectoryIterator(toNativePath(path));
   try {
     await iterator.forEach((entry: OS.File.Entry) => {
-      if (entry.isDir) {
-        names.push(entry.name);
-      }
+      names.push(entry.name);
     });
   } finally {
     iterator.close();
