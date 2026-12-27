@@ -67,7 +67,7 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 
 1. In the Zotero item list, select one or more PDF attachments.
 2. Right-click the selection and choose `Parse PDF with MinerU`.
-3. Wait until Zotero shows `MinerU parsing finished`.
+3. Check progress in **Tools → MinerU Task Manager**. A successful parse finishes without a pop-up.
 4. Open the parsed PDF in the Zotero PDF Reader.
 
 If a selected PDF already has a parse result, choose one of these options:
@@ -88,6 +88,8 @@ If parsing fails during replacement, the existing usable result is kept.
 4. Hover over a box and click `Copy`.
 5. For formulas, choose `Copy with $` or `Copy without $`. To copy in one click, choose a format under **Settings → MinerU for Zotero → Formula copy button**. Hover over the button to see both options at any time.
 
+With the keyboard, press `Tab` to reach a rendered page and use `↑` or `↓` to move between boxes. Press `Tab` again to reach the actions. On a formula or table button, `↓` opens the format menu. Use the arrow keys to choose an option, `Enter` to copy, and `Esc` to dismiss the menu.
+
 For multi-box copying, hold `Shift`, `Ctrl` or `Cmd` (macOS) while clicking boxes. Then use the toolbar menu to copy the selected content or clear the selection. If no boxes are selected, the same copy button copies the full parsed Markdown.
 
 ## Local results and Task Manager
@@ -99,6 +101,8 @@ You can also open the **MinerU Task Manager** from **Tools → MinerU Task Manag
 <img src="docs/images/task-manager.png" alt="The MinerU Task Manager" width="920">
 
 Parsing jobs survive Zotero restarts. If Zotero closes while a job is running, the job is marked as failed on the next start and shows a `Resume` button in the Task Manager. Resuming keeps every finished page-range part and only re-submits the missing parts, so a long parse does not have to start over. Transient network drops during polling and downloading reconnect automatically with backoff instead of failing the job.
+
+Clearing task history also removes the saved parts for the cleared jobs. Keep a cancelled or interrupted job in the list if you intend to resume it. Before cleaning orphaned results, finish syncing your library. Task Manager asks for confirmation and checks that each attachment is still missing.
 
 The result folder contains the parsed Markdown, box data used by the reader, and optional images. External tools may read these files, but editing them is not recommended.
 
@@ -116,8 +120,9 @@ To migrate only your parsed results without re-running parsing or consuming API 
 
 ### Agent-friendly sync folder
 
-For AI workflows, you can configure an **Agent-friendly Sync Folder** in the settings. When enabled, MinerU for Zotero will automatically copy parsed results (Markdown + images) into a clean, flat directory structure named after the citation key and title (`[CitationKey] - Title/`). When two PDFs would share a folder name (for example a paper and its supplement), the attachment key is appended to keep them apart (`[CitationKey] - Title [ATTACHMENTKEY]/`).
-It will also automatically generate a `metadata.bib` file containing the BibTeX metadata for each item. You can click `Sync All Results Now` in the settings to bulk-export all existing historical results to this folder.
+Set **Agent-friendly Sync Folder** to a dedicated directory, then click **Sync All Results Now** or sync individual results from Task Manager. The plugin copies results on demand. Each folder contains the paper’s Markdown, available images and parse data. It also includes `metadata.bib` when the metadata export succeeds. The file `_index.json` records each attachment separately.
+
+The folder name starts with the citation key or year and the paper title. If the name is taken, the plugin tries a second name with the attachment key. Sync replaces only folders identified by a matching library and attachment manifest. Keep personal edits outside exported folders because a later sync can replace their contents.
 
 This lets AI agents read the Markdown files directly. For searching, reading single sections and finding page numbers without knowing the folder layout, connect the agent to the [MCP server](#mcp-server-for-ai-agents) instead.
 
@@ -339,6 +344,13 @@ Common error codes:
 - `section-not-found`: the section path does not match; run `granularity=headings` first to inspect exact paths.
 - `missing-query`: `granularity=search` was used without `q`.
 
+## Limitations
+
+- The plugin checks the 200 MiB PDF limit before submission when the size is available. Longer papers are sent as page ranges of up to 200 pages each. If the reader cannot determine a page count and no previous count applies, the server receives one request without a page range and may reject it.
+- A result archive can contain up to 256 MiB per extracted file and 512 MiB of extracted data in total. The plugin skips the PDF copies sometimes returned in these archives.
+- Resume depends on the local cache and the server retaining the task. If a local task disappears, the plugin can resubmit that unfinished part. Check Task Manager before retrying an interrupted online submission to avoid spending quota twice.
+- Zotero item sync does not transfer the local parse files. Wait for the library to finish syncing before copying results or cleaning up missing attachments.
+
 ## Privacy and security
 
 - **Online API:** the PDF is sent to MinerU for parsing. The plugin gets an upload link from `mineru.net`, uploads the file to MinerU's cloud storage, and downloads the result from MinerU's download server. MinerU's own terms and privacy policy apply.
@@ -380,7 +392,7 @@ Open the Task Manager from **Tools → MinerU Task Manager**. Jobs that were run
 Install dependencies:
 
 ```shell
-npm install
+npm ci
 ```
 
 Start development mode:
@@ -389,13 +401,18 @@ Start development mode:
 npm start
 ```
 
-Run tests, checks, and build:
+Run these checks from the repository root with Node.js 24.
 
 ```shell
-npm test
-npm run lint:check
 npm run build
+npm run typecheck:test
+npm run lint:check
+npm run test:offline
+npm run test:bridge
+npm test -- --no-watch --exit-on-finish
 ```
+
+The offline tests cover bootstrap, localization, Task Manager dialogs and connector settings. The bridge suite starts a temporary loopback server. The final command runs the TypeScript suites in a separate Zotero test profile. Run the build again afterward to package a production XPI.
 
 ## License
 

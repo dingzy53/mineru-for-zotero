@@ -99,7 +99,6 @@ task-manager-syncing = Syncing...
 task-manager-synced-count = Synced ({ $count })
 task-manager-sync-unavailable = Sync service unavailable or no sync folder configured.
 task-manager-sync-error = Error syncing: { $message }
-task-manager-disk-space = disk space
 task-manager-orphans-cleaned = Cleaned { $count } orphaned results (freed { $freed }).
 task-manager-orphans-clean-error = Error cleaning orphans: { $message }
 task-manager-markdown-preview = Markdown Preview

@@ -175,7 +175,6 @@ export type FluentMessageId =
   | 'task-manager-delete-remove-layout'
   | 'task-manager-delete-remove-tags'
   | 'task-manager-delete-result'
-  | 'task-manager-disk-space'
   | 'task-manager-empty'
   | 'task-manager-empty-hint'
   | 'task-manager-error-prefix'
