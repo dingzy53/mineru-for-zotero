@@ -797,7 +797,17 @@ describe("markdownQueryService", function () {
         return `@article{paper${exports}}`;
       },
     });
-    const query = { libraryID: 1, key: "BIBPDF", granularity: "headings" };
+    const query = {
+      libraryID: 1,
+      key: "BIBPDF",
+      granularity: "headings",
+    } as const;
+    const outline = await service.queryMarkdown({
+      ...query,
+      includeBibTeX: false,
+    });
+    assert.notProperty(outline, "bibtex");
+    assert.equal(exports, 0);
 
     const first = (await service.queryMarkdown(
       query as Parameters<typeof service.queryMarkdown>[0],

@@ -171,6 +171,8 @@ export interface MarkdownQueryService {
      * that authenticate: the REST API does not disclose the data folder.
      */
     includeFilePath?: boolean;
+    /** Defaults to true for the REST API. Plain-text readers can skip export. */
+    includeBibTeX?: boolean;
   }): Promise<unknown>;
   triggerParse(input: {
     libraryID: number;
@@ -614,16 +616,18 @@ export function createMarkdownQueryService(deps: {
           });
       }
 
-      try {
-        const bibtex = await readCachedBibTeX(
-          resolved.item,
-          deps.exportBibTeX ?? exportZoteroItemBibTeX,
-        );
-        if (bibtex) {
-          (base as any).bibtex = bibtex;
+      if (input.includeBibTeX !== false) {
+        try {
+          const bibtex = await readCachedBibTeX(
+            resolved.item,
+            deps.exportBibTeX ?? exportZoteroItemBibTeX,
+          );
+          if (bibtex) {
+            (base as any).bibtex = bibtex;
+          }
+        } catch (e) {
+          // Citations are optional when translation is unavailable.
         }
-      } catch (e) {
-        // ignore error
       }
       const granularity = input.granularity ?? "full";
 

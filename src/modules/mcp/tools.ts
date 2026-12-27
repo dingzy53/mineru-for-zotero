@@ -284,6 +284,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const paper = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "full",
         includeFilePath: true,
       })) as PaperHeader & { content: string };
@@ -318,6 +319,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const section = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "section",
         sectionPath: args.section_path,
         includeSubsections: args.include_subsections,
@@ -357,6 +359,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const found = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "search",
         q: args.query,
         contextParagraphs: args.context_paragraphs,
@@ -399,6 +402,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const found = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "locate",
         q: args.query,
         contextParagraphs: 0,
@@ -442,6 +446,7 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const paper = (await ctx.service.queryMarkdown({
         ...paperRef(args, ctx),
+        includeBibTeX: false,
         granularity: "full",
         includeFilePath: true,
       })) as PaperHeader & { content: string };

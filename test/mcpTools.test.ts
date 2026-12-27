@@ -341,6 +341,7 @@ describe("MCP tools", function () {
           attachmentKey: undefined,
           granularity: "full",
           includeFilePath: true,
+          includeBibTeX: false,
         },
       ],
     ]);
@@ -391,6 +392,7 @@ describe("MCP tools", function () {
       key: "ITEM0001",
       attachmentKey: "PDF00001",
       granularity: "section",
+      includeBibTeX: false,
       sectionPath: ["A Paper", "3. Method"],
       includeSubsections: true,
     });
