@@ -23,7 +23,7 @@ A personal fork of [Asianfleet/mineru-for-zotero](https://github.com/Asianfleet/
 - Show MinerU boxes in the Zotero PDF Reader.
 - Switch between all boxes, hovered boxes, and off mode.
 - Copy a single text, title, list, table, image caption, reference, formula, or other recognized box.
-- Select multiple boxes with `Shift` or `Ctrl`, then copy them together in reading order.
+- Select multiple boxes with `Shift`, `Ctrl` or `Cmd` (macOS), then copy them together in reading order.
 - Copy the full parsed Markdown from the reader toolbar when no boxes are selected.
 - Optionally save images from MinerU results into the local result folder.
 
@@ -88,7 +88,7 @@ If parsing fails during replacement, the existing usable result is kept.
 4. Hover over a box and click `Copy`.
 5. For formulas, choose `Copy with $` or `Copy without $`.
 
-For multi-box copying, hold `Shift` or `Ctrl` while clicking boxes. Then use the toolbar menu to copy the selected content or clear the selection. If no boxes are selected, the same copy button copies the full parsed Markdown.
+For multi-box copying, hold `Shift`, `Ctrl` or `Cmd` (macOS) while clicking boxes. Then use the toolbar menu to copy the selected content or clear the selection. If no boxes are selected, the same copy button copies the full parsed Markdown.
 
 ## Local results and Task Manager
 

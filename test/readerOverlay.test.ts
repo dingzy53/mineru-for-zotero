@@ -2292,6 +2292,33 @@ describe("readerOverlay", function () {
     assert.isTrue(prevented);
     assert.isTrue(stopped);
     assert.isTrue(stoppedImmediate);
+    dispatchWindowEvent(winListeners, "keydown", {
+      metaKey: true,
+      key: "Meta",
+    });
+    assert.include(root.className, "mineru-copy-overlay-modifier-active");
+    const commandClick = {
+      metaKey: true,
+      clientX: 40,
+      clientY: 40,
+      button: 0,
+      preventDefault() {},
+      stopPropagation() {},
+    };
+    dispatchWindowEvent(winListeners, "pointerdown", {
+      ...commandClick,
+      target: box,
+    });
+    assert.deepEqual(
+      [...selectedRawIndexes],
+      [7],
+      "direct box click owns the toggle",
+    );
+    dispatchWindowEvent(winListeners, "pointerdown", {
+      ...commandClick,
+      target: {},
+    });
+    assert.isEmpty(selectedRawIndexes);
   });
 
   it("selects rawIndex ranges from reader window capture on shift pointerdown", function () {
@@ -3649,6 +3676,8 @@ describe("readerOverlay", function () {
     boxes[1].dispatch("click", createClickEvent({ ctrlKey: true }));
     assert.deepEqual([...state.selectedRawIndexes], [0]);
     assert.notInclude(boxes[1].className, "mineru-copy-box-selected");
+    boxes[1].dispatch("click", createClickEvent({ metaKey: true }));
+    assert.deepEqual([...state.selectedRawIndexes], [0, 1]);
   });
 
   it("selects the rawIndex range from the last clicked box on shift click", function () {
@@ -4152,11 +4181,13 @@ function createClickEvent(
   input: {
     shiftKey?: boolean;
     ctrlKey?: boolean;
+    metaKey?: boolean;
   } = {},
 ): MouseEvent {
   return {
     shiftKey: input.shiftKey ?? false,
     ctrlKey: input.ctrlKey ?? false,
+    metaKey: input.metaKey ?? false,
     preventDefault() {},
     stopPropagation() {},
   } as unknown as MouseEvent;
@@ -4216,8 +4247,11 @@ function dispatchWindowEvent(
   input: {
     shiftKey?: boolean;
     ctrlKey?: boolean;
+    metaKey?: boolean;
     clientX?: number;
     clientY?: number;
+    button?: number;
+    buttons?: number;
     currentTarget?: unknown;
     target?: unknown;
     key?: string;

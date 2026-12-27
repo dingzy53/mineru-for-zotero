@@ -61,6 +61,13 @@ export function setHoveredBox(
   }
 }
 
+/** Treat Command like Control without capturing ordinary PDF selection. */
+export function hasSelectionModifier(
+  event: MouseEvent | KeyboardEvent,
+): boolean {
+  return Boolean(event.shiftKey || event.ctrlKey || event.metaKey);
+}
+
 /** Finds the topmost interactive overlay box according to coordinates. */
 export function findBoxAtPoint(
   root: HTMLElement,

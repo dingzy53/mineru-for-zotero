@@ -7,7 +7,11 @@ import { safeReaderOverlayCleanup } from "./diagnostics";
 import { hasClassName, isInsideClassTarget } from "./dom";
 import { readerOverlayString, showReaderOverlayNotice } from "./notice";
 import { copyBoxImageFromStorage, copyText, isImageCopyBox } from "./copy";
-import { setBoxSelectedClass, selectBoxRange } from "./selection";
+import {
+  setBoxSelectedClass,
+  hasSelectionModifier,
+  applyReaderOverlayBoxSelectionFromElement,
+} from "./selection";
 import type {
   NormalizedBox,
   OverlayMode,
@@ -153,7 +157,7 @@ export function createBoxElement(
   );
   element.addEventListener("mousedown", (event) => {
     const mouseEvent = event as MouseEvent;
-    if (!mouseEvent.shiftKey && !mouseEvent.ctrlKey) {
+    if (!hasSelectionModifier(mouseEvent) || mouseEvent.button > 0) {
       return;
     }
 
@@ -162,27 +166,17 @@ export function createBoxElement(
   });
   element.addEventListener("click", (event) => {
     const mouseEvent = event as MouseEvent;
-    if (!mouseEvent.shiftKey && !mouseEvent.ctrlKey) {
+    if (!hasSelectionModifier(mouseEvent) || mouseEvent.button > 0) {
       return;
     }
 
     mouseEvent.preventDefault();
     mouseEvent.stopPropagation();
-    const selectedRawIndexes = selectionOptions.selectedRawIndexes;
-    if (!selectedRawIndexes) {
-      return;
-    }
-
-    if (mouseEvent.shiftKey) {
-      selectBoxRange(box.rawIndex, selectionOptions);
-    } else if (selectedRawIndexes.has(box.rawIndex)) {
-      selectedRawIndexes.delete(box.rawIndex);
-    } else {
-      selectedRawIndexes.add(box.rawIndex);
-    }
-    selectionOptions.setSelectionAnchorRawIndex?.(box.rawIndex);
-    setBoxSelectedClass(element, selectedRawIndexes.has(box.rawIndex));
-    selectionOptions.onSelectionChange?.();
+    applyReaderOverlayBoxSelectionFromElement(
+      element,
+      mouseEvent.shiftKey,
+      selectionOptions,
+    );
   });
   element.append(
     createBoxLabel(doc, box),

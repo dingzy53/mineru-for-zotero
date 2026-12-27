@@ -3,6 +3,7 @@ import { hasClassName, isInsideClassTarget } from "./dom";
 import {
   applyReaderOverlayBoxSelectionFromElement,
   findBoxAtPoint,
+  hasSelectionModifier,
   isEventTarget,
   setHoveredBox,
   setOverlayModifierActive,
@@ -257,7 +258,7 @@ export function createReaderOverlayPositioningController(
     }
 
     const keyEvent = event as KeyboardEvent;
-    const active = Boolean(keyEvent.shiftKey || keyEvent.ctrlKey);
+    const active = hasSelectionModifier(keyEvent);
     clearPendingModifierBlurCleanup();
     modifierActive = active;
     setOverlayModifierActive(options.root, active);
@@ -327,7 +328,7 @@ export function createReaderOverlayPositioningController(
             formulaMenuActive,
           }));
     clearPendingModifierBlurCleanup();
-    modifierActive = Boolean(mouseEvent.shiftKey || mouseEvent.ctrlKey);
+    modifierActive = hasSelectionModifier(mouseEvent);
     setOverlayModifierActive(options.root, modifierActive);
     setHoveredBox(options.root, hitBox);
   }
@@ -343,16 +344,21 @@ export function createReaderOverlayPositioningController(
     options.win.clearTimeout(handle);
   }
 
-  /** Applies the overlay's own multi-selection semantics on Shift- or Ctrl-click. */
+  /** Applies the overlay's own multi-selection semantics for modified clicks outside interactive boxes. */
   function onReaderModifiedDown(event: Event): void {
     const mouseEvent = event as MouseEvent;
-    if (!mouseEvent.shiftKey && !mouseEvent.ctrlKey) {
+    if (!hasSelectionModifier(mouseEvent)) {
       return;
     }
     if (mouseEvent.button !== undefined && mouseEvent.button !== 0) {
       return;
     }
     if (
+      // Direct box clicks already have their own handler. Capture only
+      // handles clicks that would otherwise go through to PDF.js.
+      isInsideClassTarget(event.target, ".mineru-copy-box", [
+        "mineru-copy-box",
+      ]) ||
       isInsideSelectPanelTarget(event.target) ||
       isInsideFormulaMenuTarget(event.target)
     ) {
