@@ -353,11 +353,11 @@ describe("preferenceScript", function () {
       assert.equal(elements.token.value, "first-token");
       assert.equal(
         elements["command-http"].value,
-        `claude mcp add --transport http mineru-for-zotero ${endpoint} --header "Authorization: Bearer first-token"`,
+        `claude mcp add --transport http mineru-for-zotero ${endpoint} --header 'Authorization: Bearer first-token'`,
       );
       assert.equal(
         elements["command-stdio"].value,
-        `claude mcp add mineru-for-zotero -e MINERU_ZOTERO_TOKEN=first-token -e MINERU_ZOTERO_URL=${endpoint} -- node "/data/mineru-mcp/mineru-for-zotero-mcp.mjs"`,
+        `claude mcp add mineru-for-zotero -e MINERU_ZOTERO_TOKEN=first-token -e MINERU_ZOTERO_URL=${endpoint} -- node '/data/mineru-mcp/mineru-for-zotero-mcp.mjs'`,
       );
 
       elements["copy-token"].emit("click");
