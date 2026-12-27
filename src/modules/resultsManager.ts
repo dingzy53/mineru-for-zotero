@@ -265,14 +265,28 @@ export async function cleanOrphans(
   entries: ParsedResultEntry[],
   deps: ResultsManagerDependencies,
 ): Promise<number> {
+  return (await cleanOrphansWithSize(entries, deps)).count;
+}
+
+/** The results list is a snapshot. A sync may have restored a missing
+ * attachment while the user was reviewing the confirmation dialog. */
+async function cleanOrphansWithSize(
+  entries: ParsedResultEntry[],
+  deps: ResultsManagerDependencies,
+) {
   let count = 0;
+  let freedBytes = 0;
   for (const entry of entries) {
-    if (entry.isOrphan) {
-      await deleteResultEntry(entry, { removeTags: false }, deps);
-      count++;
-    }
+    if (
+      !entry.isOrphan ||
+      (await deps.getItemByLibraryAndKey(entry.libraryID, entry.key))
+    )
+      continue;
+    await deleteResultEntry(entry, { removeTags: false }, deps);
+    freedBytes += entry.totalSizeBytes || entry.sizeBytes || 0;
+    count++;
   }
-  return count;
+  return { count, freedBytes };
 }
 
 export function createResultsManagerService(
@@ -281,8 +295,8 @@ export function createResultsManagerService(
   const deps: ResultsManagerDependencies = {
     storage,
     async getItemByLibraryAndKey(libraryID, key) {
-      const Zotero = (globalThis as any).Zotero;
-      if (!Zotero?.Items) return undefined;
+      if (typeof Zotero === "undefined" || !Zotero.Items)
+        throw new Error("Zotero library is unavailable");
       const item = Zotero.Items.getByLibraryAndKeyAsync
         ? await Zotero.Items.getByLibraryAndKeyAsync(libraryID, key)
         : Zotero.Items.getByLibraryAndKey(libraryID, key);
@@ -341,18 +355,7 @@ export function createResultsManagerService(
       await deleteResultEntry(entry, options, deps);
       return { freedBytes: entry.totalSizeBytes || entry.sizeBytes || 0 };
     },
-    cleanOrphans: async (entries) => {
-      let count = 0;
-      let freedBytes = 0;
-      for (const entry of entries) {
-        if (entry.isOrphan) {
-          freedBytes += entry.totalSizeBytes || entry.sizeBytes || 0;
-          await deleteResultEntry(entry, { removeTags: false }, deps);
-          count++;
-        }
-      }
-      return { count, freedBytes };
-    },
+    cleanOrphans: (entries) => cleanOrphansWithSize(entries, deps),
     selectItem: async (id) => deps.selectItemInLibrary(id),
     locateItem: async (id) => deps.selectItemInLibrary(id),
     openDataFolder: async (libraryID, key) => {

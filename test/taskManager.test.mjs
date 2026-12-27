@@ -112,3 +112,21 @@ test("a late preview cannot replace a newly opened document", async (t) => {
   assert.equal(byId("mdModal").style.display, "none");
   assert.equal(byId("mdContent").textContent, "");
 });
+
+test("cleaning orphans requires confirmation and reports progress inline", async (t) => {
+  const clean = [];
+  const { byId, escape } = await dialog(t, {
+    async cleanOrphans(entries) {
+      clean.push(entries.length);
+      return { count: 1, freedBytes: 45 };
+    },
+  });
+  byId("btnScanOrphans").click();
+  escape();
+  assert.deepEqual(clean, []);
+  byId("btnScanOrphans").click();
+  byId("delConfirmBtn").click();
+  await setImmediate();
+  assert.deepEqual(clean, [2]);
+  assert.match(byId("resultNotice").textContent, /Cleaned 1/);
+});

@@ -332,6 +332,28 @@ describe("Results Manager", function () {
   });
 
   describe("cleanOrphans", function () {
+    it("spares attachments restored after the scan", async function () {
+      deps.getItemByLibraryAndKey = async () => ({ id: 101 });
+      mockStorage.deleteResult = async () =>
+        assert.fail("Restored item should not be deleted");
+      assert.equal(
+        await cleanOrphans(
+          [
+            {
+              libraryID: 1,
+              key: "RESTORED",
+              isOrphan: true,
+              preciseReady: true,
+              liteReady: false,
+              sizeBytes: 42,
+            },
+          ],
+          deps,
+        ),
+        0,
+      );
+    });
+
     it("cleanOrphans deletes only orphaned entries", async function () {
       const deletedRefs: string[] = [];
       mockStorage.deleteResult = async (ref) => {
