@@ -1,3 +1,7 @@
+import {
+  readRawResultFromZip,
+  readMarkdownFromZip,
+} from "../src/modules/mineruClient/result";
 import { assert } from "chai";
 import { inflateRaw, readZipFile } from "../src/modules/mineruClient/zip";
 
@@ -71,6 +75,29 @@ describe("ZIP decompression", function () {
       const error = await inflateRaw(compressed, size).catch((e) => e);
       assert.match(error.message, /size mismatch/);
     }
+  });
+
+  it("prefers nested layout members, with legacy fallbacks when a member is unusable", function () {
+    const json = (source: string) =>
+      JSON.stringify({
+        source,
+        pages: [{ blocks: [null, { bbox: [0, 0, 1, 1] }] }],
+      });
+    const zip = new Map<string, { name: string; bytes: Uint8Array }>();
+    const add = (name: string, content: string) =>
+      zip.set(name, { name, bytes: new TextEncoder().encode(content) });
+    add("content_list.json", json("other"));
+    add("notes.md", "unrelated");
+    add("result/main_middle.json", json("legacy"));
+    add("result/layout.json", json("layout"));
+    add("result\\middle_json.json", json("middle"));
+    add("result/markdown.md", "article");
+    assert.equal(readMarkdownFromZip(zip), "article");
+    assert.deepEqual(readRawResultFromZip(zip), JSON.parse(json("middle")));
+    add("result\\middle_json.json", "{");
+    assert.deepEqual(readRawResultFromZip(zip), JSON.parse(json("layout")));
+    add("result/layout.json", "{}");
+    assert.deepEqual(readRawResultFromZip(zip), JSON.parse(json("legacy")));
   });
 
   it("reads iterable and legacy enumerators in 64 KiB blocks", function () {
